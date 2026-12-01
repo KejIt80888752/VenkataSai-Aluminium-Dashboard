@@ -392,7 +392,7 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             Quoted as a single lump sum for the whole supply. Section-wise rates are available on request.
           </p>
         )}
-        {showsSlab && (
+        {showsSlab && kind !== 'Estimate' && (
           <p className="text-[10px] text-slate-500 mt-1.5">
             The small figure beside an amount is the GST rate that line carries.
           </p>
@@ -410,9 +410,18 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             Theirs, on 22-11: "remove small box below (taxable value, GST,
             total)." The same three figures are the last three lines of the
             table now, which is where a reader looks for them. */}
-        <div className="mt-3 text-[11px]">
-          <p className="text-slate-600">GSTIN: {COMPANY.gstin}</p>
-        </div>
+        {/* ── No GSTIN on an estimate ──────────────────────────────────
+            Theirs, on 30-11: "GSTIN — remove completely", circled on an
+            estimate along with the line above it. An estimate goes out
+            saying the tax is not in the figure; the registration number
+            under it invites the reader to work out what is. A quotation and
+            a proforma keep it — a buyer asks for it before raising an order
+            against either. */}
+        {kind !== 'Estimate' && (
+          <div className="mt-3 text-[11px]">
+            <p className="text-slate-600">GSTIN: {COMPANY.gstin}</p>
+          </div>
+        )}
 
         <div className="mt-4 pt-3 border-t border-slate-300 grid grid-cols-2 gap-4">
           <div>

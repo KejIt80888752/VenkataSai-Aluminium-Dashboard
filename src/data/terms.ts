@@ -18,6 +18,16 @@ const OFFER = [
   '100% payment in advance.',
 ]
 
+/* ── The estimate says one thing ───────────────────────────────────────────
+   Theirs, on 30-11: "terms and conditions: remove all three points and write
+   Estimate only GST extra."
+
+   Which is the whole of what an estimate promises. The three above belong to
+   a quotation, where a rate is being held and an advance asked for; an
+   estimate is a working figure handed across a counter, and the one thing
+   the customer has to be told is that the tax is not in it.              */
+const ESTIMATE = ['Estimate only, GST extra.']
+
 /** Theirs, for goods that have gone out against a bill. */
 const INVOICE = [
   'Goods once sold cannot be taken back or exchanged.',
@@ -28,7 +38,7 @@ const INVOICE = [
 
 export const DEFAULT_TERMS: Record<TermsKind, string[]> = {
   'Quotation':        OFFER,
-  'Estimate':         OFFER,
+  'Estimate':         ESTIMATE,
   'Proforma Invoice': OFFER,
   'Tax Invoice':      INVOICE,
   /* A purchase bill is the supplier's document; we carry no terms onto it. */

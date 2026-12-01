@@ -452,9 +452,28 @@ export function totalsOf(
   const coatedSlab = typedCoatingGst != null && typedCoatingGst >= 0
     ? typedCoatingGst
     : coatingSlabOf(coatedLines.map(l => l.gst), aluminium.gst)
+  /* ── A line is taxed at the figure printed beside it ──────────────────
+     Theirs, on 30-11: "tax calculation is wrong", against an estimate of
+     ₹21,324 that came out with ₹3,298.32 of tax. It is 18% of ₹18,324 —
+     the whole document bar one line — and three of the lines it taxed were
+     printed at 0%. ₹720, ₹432 and ₹252 showed nought per cent on the paper
+     and were charged eighteen.
+
+     That came from taxing every coated line at one shared slab: the
+     commonest slab on the document, which is right for a lump charge that
+     has no slab of its own and wrong for a line that carries one. A
+     document that prints one figure and charges another cannot be defended
+     at a counter, whichever way the difference falls.
+
+     So each section's coating is taxed at that section's own slab, and a
+     line at nought pays nothing. The shared slab is left where it belongs:
+     the single POWDER COATING charge by the kilo, which has no line of its
+     own to read a slab off. A slab typed on the coating row still overrides
+     both, because that is somebody saying it in so many words.           */
   const coatingTax = aluminium.on
     ? (coatingUnit !== 'kg' && coatedLines.length
-        ? coatedLines.reduce((s, l) => s + lineAmount(l, true) * (coatedSlab / 100), 0)
+        ? coatedLines.reduce((s, l) => s + lineAmount(l, true)
+            * ((typedCoatingGst != null && typedCoatingGst >= 0 ? typedCoatingGst : l.gst) / 100), 0)
         : coating * (coatedSlab / 100))
     : 0
 
