@@ -410,18 +410,13 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             Theirs, on 22-11: "remove small box below (taxable value, GST,
             total)." The same three figures are the last three lines of the
             table now, which is where a reader looks for them. */}
-        {/* ── No GSTIN on an estimate ──────────────────────────────────
+        {/* ── No GSTIN on an offer, any of the three ───────────────────
             Theirs, on 30-11: "GSTIN — remove completely", circled on an
-            estimate along with the line above it. An estimate goes out
-            saying the tax is not in the figure; the registration number
-            under it invites the reader to work out what is. A quotation and
-            a proforma keep it — a buyer asks for it before raising an order
-            against either. */}
-        {kind !== 'Estimate' && (
-          <div className="mt-3 text-[11px]">
-            <p className="text-slate-600">GSTIN: {COMPANY.gstin}</p>
-          </div>
-        )}
+            estimate, and on 01-12, asked for the quotation and the proforma
+            as well. None of the three is a tax document: an estimate says
+            the tax is not in the figure, and a quotation and a proforma are
+            prices, not demands. The registration number belongs on the bill,
+            where it is required and where it still prints. */}
 
         <div className="mt-4 pt-3 border-t border-slate-300 grid grid-cols-2 gap-4">
           <div>
