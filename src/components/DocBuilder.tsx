@@ -12,6 +12,7 @@ import { today, validTill, DEFAULT_VALID_DAYS, revisionNumber } from '@/lib/docn
 import { recallRate, recallSlab, rememberAll } from '@/lib/ratememory'
 import { priceOf, pricedCount } from '@/lib/pricelist'
 import { DEFAULT_TERMS, termsFromText, termsToText } from '@/data/terms'
+import { useTermsLibrary, rememberTerms } from '@/lib/termslib'
 import { useProductImages, setProductImage, removeProductImage } from '@/lib/productimages'
 import { hsnFor } from '@/data/hsn'
 import { ColourPicker } from '@/components/ColourPicker'
@@ -623,6 +624,9 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
   const [preparedBy, setPreparedBy] = useState(owner)
   const [terms, setTerms] = useState('')
   const [showTerms, setShowTerms] = useState(false)
+  /** Every term the shop has at its disposal, and the ones on this document. */
+  const library = useTermsLibrary(kind)
+  const chosen = useMemo(() => termsFromText(terms), [terms])
   const [vehicle, setVehicle] = useState('')
   const [ewayBill, setEwayBill] = useState('')
   const [remarks, setRemarks] = useState('')
@@ -1252,6 +1256,9 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
       kind: productOf(l.productId)?.kind ?? '',
       rate: l.rate, gst: l.gst,
     })), clientName)
+    /* A line that has gone out once is offered to be ticked on every
+       document after it — theirs, on 02-12. */
+    rememberTerms(termsFromText(terms))
     onSave({
       no: theNo, date: theDate, validTill: validTill(theDate, days),
       clientName: clientName.trim(), subject: subject.trim(), owner: preparedBy.trim(),
@@ -2059,7 +2066,33 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
             </button>
             {showTerms && (
               <div className="mt-2">
-                <textarea className="input w-full !text-xs" rows={5} value={terms}
+                {/* ── Tick, rather than type it again ───────────────────
+                    Theirs, on 02-12: "tick option for additional terms,
+                    rather than typing each time. Default points should be
+                    selected, already." The standard set for this kind of
+                    document opens ticked; everything the shop has written
+                    at the foot of a document before is underneath it, in
+                    the words they used, waiting to be ticked. */}
+                <div className="rounded-lg p-2.5 mb-2 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1"
+                  style={{ background: 'var(--bg-card2)', border: '1px solid var(--border-2)' }}>
+                  {library.map(t => {
+                    const on = chosen.includes(t)
+                    return (
+                      <label key={t} className="flex items-start gap-2 text-[11.5px] cursor-pointer"
+                        style={{ color: on ? 'var(--text-1)' : 'var(--text-3)' }}>
+                        <input type="checkbox" className="accent-[var(--brand)] mt-0.5" checked={on}
+                          onChange={() => setTerms(termsToText(on
+                            ? chosen.filter(x => x !== t)
+                            /* Back in the order the list offers them, so
+                               ticking one does not shuffle the foot of the
+                               document. */
+                            : library.filter(x => x === t || chosen.includes(x))))} />
+                        {t}
+                      </label>
+                    )
+                  })}
+                </div>
+                <textarea className="input w-full !text-xs" rows={4} value={terms}
                   onChange={e => setTerms(e.target.value)} />
                 <div className="flex flex-wrap items-center gap-2 mt-1.5">
                   <button type="button" className="btn-ghost !py-0.5 !text-[11px]"
@@ -2067,8 +2100,8 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
                     Back to the standard ones
                   </button>
                   <span className="text-[11px]" style={{ color: 'var(--text-4)' }}>
-                    One per line. They print at the foot of this document only — the standard set is
-                    untouched.
+                    One per line, and anything typed here joins the list above for the next document. They
+                    print at the foot of this one only — the standard set is untouched.
                   </span>
                 </div>
               </div>

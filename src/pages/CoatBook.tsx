@@ -57,6 +57,15 @@ export default function CoatBook() {
   const [sheetId, setSheetId] = useState<SheetId>('received')
   const [where, setWhere] = useState('All')
   const [entering, setEntering] = useState(false)
+  /* ── The first godown has to come from somewhere ──────────────────────
+     Theirs, on 02-12: "coating book — unable to enter." They were right and
+     it was a dead end of our own making. A line is added at the godown
+     picked above it, the godowns are read off the lines already in the
+     book, and an empty book has none — so the button was greyed out with a
+     note underneath telling them to pick one of the nothing that was
+     there. The name is typed once here and the first line opens under it. */
+  const [naming, setNaming] = useState(false)
+  const [placeName, setPlaceName] = useState('')
 
   const book = useCoatBook()
   /* One colour list across the whole dashboard — see src/data/colours.ts.
@@ -89,6 +98,18 @@ export default function CoatBook() {
 
   const lines = book.of(sheetId)
   const isReceived = sheetId === 'received'
+
+  /* A godown exists once a line stands at it, so naming one opens its first
+     line straight away rather than leaving a tab with nothing under it. */
+  const startPlace = () => {
+    const name = placeName.trim()
+    if (!name) return
+    setWhere(name)
+    setEntering(true)
+    book.add(newLine(sheetId, name, meta.date))
+    setNaming(false)
+    setPlaceName('')
+  }
 
   /* The godown, or the route, picked once above the table and carried by
      every line entered under it. */
@@ -343,6 +364,32 @@ export default function CoatBook() {
               {p === 'All' ? 'All' : p}
             </button>
           ))}
+
+          {naming ? (
+            <span className="flex items-center gap-1.5">
+              <input autoFocus className="input !py-1 !text-[11.5px] w-40"
+                placeholder={isReceived ? 'Where it came back to' : 'Which coater it went to'}
+                value={placeName}
+                onChange={e => setPlaceName(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') startPlace()
+                  if (e.key === 'Escape') { setNaming(false); setPlaceName('') }
+                }} />
+              <button className="btn !py-1 !text-[11px]" disabled={!placeName.trim()} onClick={startPlace}>
+                <Plus size={12} /> Start it
+              </button>
+              <button className="btn-ghost !py-1 !text-[11px]"
+                onClick={() => { setNaming(false); setPlaceName('') }}>Cancel</button>
+            </span>
+          ) : (
+            <button className="btn-ghost !py-1 !text-[11.5px]"
+              style={places.length === 1 ? { color: 'var(--brand)' } : undefined}
+              onClick={() => setNaming(true)}>
+              <Plus size={12} /> {places.length === 1
+                ? (isReceived ? 'Add where it came back to' : 'Add a coater')
+                : 'Another one'}
+            </button>
+          )}
           <span className="flex items-center gap-2 ml-auto">
             {book.changes > 0 && (
               <button className="btn-ghost !py-1 !text-[11px]" onClick={book.restore}
@@ -350,7 +397,20 @@ export default function CoatBook() {
                 <Undo2 size={12} /> {book.changes} {book.changes === 1 ? 'change' : 'changes'} — undo all
               </button>
             )}
-            <button className="btn-ghost !py-1 !text-[11px]" onClick={() => setEntering(e => !e)}>
+            {/* ── Entering needs a godown, so pressing it picks one ─────
+                Theirs, on 02-12: "coating book — unable to enter." The
+                sheet opens on All, which is right for reading and cannot
+                take a line: a line stands somewhere. So Add a line was
+                greyed out with a note under it saying to pick a godown
+                first, and that is where they stopped. It picks the first
+                one itself now, and the tabs above change it. */}
+            <button className="btn-ghost !py-1 !text-[11px]"
+              onClick={() => {
+                const real = places.filter(p => p !== 'All')
+                if (!entering && where === 'All' && real.length) setWhere(real[0])
+                if (!entering && !real.length) { setNaming(true); return }
+                setEntering(e => !e)
+              }}>
               <PencilLine size={12} /> {entering ? 'Done entering' : 'Enter lines'}
             </button>
           </span>
@@ -360,7 +420,9 @@ export default function CoatBook() {
           <p className="text-[11px] mb-2.5 flex items-start gap-1.5" style={{ color: 'var(--text-4)' }}>
             <Warehouse size={11} className="mt-0.5 shrink-0" />
             {where === 'All'
-              ? 'Pick a godown above before adding a line — whatever is picked there is carried by every line you add, so it is never asked for again on the row.'
+              ? (places.length === 1
+                ? `Nothing in this book yet. Name the ${isReceived ? 'godown it came back to' : 'coater it went to'} above and the first line opens under it.`
+                : 'Pick a godown above before adding a line — whatever is picked there is carried by every line you add, so it is never asked for again on the row.')
               : `New lines go to ${where}. Change the tab above to put them somewhere else. Leave a weight blank where the row was put on the scale with the one above it.`}
           </p>
         )}

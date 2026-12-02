@@ -3,7 +3,7 @@ import { Printer, X } from 'lucide-react'
 import { COMPANY } from '@/data/company'
 import { productById } from '@/data/productmaster'
 import { colourName, swatchOf, withColour, UNCOATED } from '@/data/colours'
-import { slabTag } from '@/lib/slabs'
+import { slabSummary } from '@/lib/slabs'
 import { CLIENTS } from '@/data/parties'
 import { inr2, fmtDate } from '@/lib/utils'
 import { nameFor } from '@/data/itemmaster'
@@ -47,6 +47,8 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
     gstin: inv.gstin || client?.gstin || 'Unregistered',
   }
   const inter  = inv.igst > 0
+  /* What each slab was charged on, read off the lines that print. */
+  const slabs = slabSummary(inv.lines)
   /* The aluminium line already carries every kilo on the bill. */
   const totalQty = inv.lines.some(l => l.group === 'aluminium')
     ? inv.lines.find(l => l.group === 'aluminium')!.qty
@@ -156,15 +158,12 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
                   {l.narration ? (
                     <span className="block text-[10px] text-slate-500 italic">{l.narration}</span>
                   ) : null}
-                  {/* ── The slab, split the way it is written by hand ────
-                      Theirs, on 27-11: "Tax Slab representation I asked for
-                      like 9/6 in description." Nine and nine on the
-                      eighteen, six and six on the twelve — and the one
-                      figure where the sale crosses the state line and IGST
-                      takes the whole of it. */}
-                  {l.amount ? (
-                    <span className="block text-[10px] text-slate-500 tabular-nums">{slabTag(l.gst, inter)}</span>
-                  ) : null}
+                  {/* ── The slab is stated once, at the foot ─────────────
+                      Theirs, on 27-11, it went under every description; on
+                      02-12, "remove GST slab per item, instead put tax slab
+                      here", against the totals. A customer reads the foot of
+                      a bill, not twenty lines of small print, so that is
+                      where it is — slab by slab, 9/9 and 6/6. */}
                 </td>
                 <td className="border border-slate-300 px-2 py-1.5">{l.hsn}</td>
                 <td className="border border-slate-300 px-2 py-1.5 text-right tabular-nums">
@@ -181,9 +180,7 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
                 {/* "Show the tax rate as a small symbol (18%, 9%) instead of
                     full details" — theirs, on 21-11. */}
                 <td className={`border border-slate-300 px-2 py-1.5 text-right tabular-nums ${summary ? 'font-bold' : 'font-medium'}`}>
-                  {l.amount
-                    ? <>{inr2(l.amount)}<sup className="text-[8px] text-slate-500 ml-0.5">{l.gst}%</sup></>
-                    : <span className="text-slate-400">—</span>}
+                  {l.amount ? inr2(l.amount) : <span className="text-slate-400">—</span>}
                 </td>
               </tr>
             )})}
@@ -207,18 +204,46 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
             <p className="text-slate-700">A/c: {COMPANY.bank.acNo} · IFSC: {COMPANY.bank.ifsc}</p>
           </div>
 
+          {/* ── The slabs, stated once ───────────────────────────────────
+              Theirs, on 02-12: the rate comes off every line and is put
+              here instead, written the way the trade writes it — 9/9 on the
+              eighteen, 6/6 on the twelve — with what each slab was charged
+              on beside it. A bill that mixes series shows a row for each.
+
+              And "remove round off tab in display, direct round off in
+              figure": the invoice total is already the rounded figure, so
+              the line that announced the twenty paise is gone. */}
           <table className="w-full text-[11px] self-start">
             <tbody>
-              <Total k="Taxable Value" v={inr2(inv.taxable)} />
-              {inter
-                ? <Total k="IGST @ 18%" v={inr2(inv.igst)} />
-                : <>
-                    <Total k="CGST @ 9%" v={inr2(inv.cgst)} />
-                    <Total k="SGST @ 9%" v={inr2(inv.sgst)} />
-                  </>}
-              <Total k="Round Off" v={inr2(inv.roundOff)} />
+              <tr>
+                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600">
+                  {inter ? 'IGST' : 'GST'}
+                </td>
+                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600 text-right">
+                  On Value
+                </td>
+                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600 text-right">
+                  Tax
+                </td>
+              </tr>
+              {slabs.map(sl => (
+                <tr key={sl.whole}>
+                  <td className="border border-slate-300 px-2 py-1 font-semibold tabular-nums">
+                    {inter ? `${sl.whole}%` : sl.tag}
+                  </td>
+                  <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(sl.taxable)}</td>
+                  <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(sl.tax)}</td>
+                </tr>
+              ))}
+              <tr>
+                <td className="border border-slate-300 px-2 py-1 font-semibold">Taxable Value</td>
+                <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(inv.taxable)}</td>
+                <td className="border border-slate-300 px-2 py-1 text-right tabular-nums font-semibold">
+                  {inr2(inter ? inv.igst : inv.cgst + inv.sgst)}
+                </td>
+              </tr>
               <tr className="bg-slate-800 text-white">
-                <td className="px-2 py-2 font-bold uppercase text-[11px] tracking-wide">Invoice Total</td>
+                <td className="px-2 py-2 font-bold uppercase text-[11px] tracking-wide" colSpan={2}>Invoice Total</td>
                 <td className="px-2 py-2 text-right font-bold tabular-nums text-[13px]">{inr2(inv.total)}</td>
               </tr>
               {/* ── No balance on the face of the bill ──────────────────
@@ -267,9 +292,3 @@ const Meta = ({ k, v, bold }: { k: string; v: string; bold?: boolean }) => (
   </p>
 )
 
-const Total = ({ k, v, bold }: { k: string; v: string; bold?: boolean }) => (
-  <tr>
-    <td className={`border border-slate-300 px-2 py-1 ${bold ? 'font-bold' : ''}`}>{k}</td>
-    <td className={`border border-slate-300 px-2 py-1 text-right tabular-nums ${bold ? 'font-bold' : ''}`}>{v}</td>
-  </tr>
-)

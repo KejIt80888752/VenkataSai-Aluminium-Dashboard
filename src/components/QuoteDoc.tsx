@@ -9,6 +9,7 @@ import { DEFAULT_TERMS } from '@/data/terms'
 import { productById } from '@/data/productmaster'
 import { imageOf } from '@/lib/productimages'
 import { colourName, swatchOf, withColour, UNCOATED } from '@/data/colours'
+import { slabSummary } from '@/lib/slabs'
 
 /* ── A quotation the customer can actually be handed ───────────────────────
    They asked us to look at what Tally and the rest already do — "we are
@@ -58,8 +59,11 @@ export default function QuoteDoc({ doc, kind, onClose }: {
      required to display" — theirs, on 22-11. */
   const showsHsn = false
   /* "When printing, show the tax rate as a small symbol (18%, 9%) instead of
-     full details" — theirs, on 21-11. It rides beside the amount. */
-  const showsSlab = !lumpSum
+     full details" — theirs, on 21-11; and on 02-12, off the lines
+     altogether and onto the tax line at the foot, slab by slab. */
+  /* The slabs this document carries, stated once on the tax line rather
+     than against every amount — theirs, on 02-12. */
+  const slabs = slabSummary(doc.lines)
   /* "Show product images only in the Proforma invoice" — theirs, on 21-11.
      A proforma goes out before the goods do, to somebody who often has not
      seen the section and is being asked to pay against it. */
@@ -206,7 +210,7 @@ export default function QuoteDoc({ doc, kind, onClose }: {
         <table className="w-full mt-3 border-collapse">
           <thead>
             <tr className="bg-slate-100">
-              {[...(showsPhoto ? ['Image'] : []), '#', 'Description of Goods',
+              {['#', 'Description of Goods', ...(showsPhoto ? ['Image'] : []),
                 ...(showsHsn ? ['HSN'] : []), 'Qty', 'Unit', 'Rate', 'Amount']
                 .map((h, i) => {
                   const firstNum = (showsPhoto ? 1 : 0) + (showsHsn ? 3 : 2)
@@ -244,16 +248,6 @@ export default function QuoteDoc({ doc, kind, onClose }: {
                     column and the image should adjust." Set against the
                     description it pushed the text about; given its own
                     narrow column it sits square and the words stay put. */}
-                {showsPhoto && (
-                  <td className="border border-slate-300 px-1 py-1 align-middle text-center">
-                    {imageOf(l.productId) ? (
-                      <img src={imageOf(l.productId)} alt=""
-                        className="w-12 h-12 object-contain mx-auto" />
-                    ) : (
-                      <span className="text-slate-300 text-[10px]">—</span>
-                    )}
-                  </td>
-                )}
                 <td className="border border-slate-300 px-2 py-1.5">{i + 1}</td>
                 <td className="border border-slate-300 px-2 py-1.5">
                   <span className={summary ? 'font-bold text-slate-900 uppercase tracking-wide' : 'font-medium text-slate-900'}>
@@ -289,6 +283,24 @@ export default function QuoteDoc({ doc, kind, onClose }: {
                       beside the amount — which is the whole of what they
                       wanted a customer to be able to read off an estimate. */}
                 </td>
+                {/* ── The picture, next to the words it belongs to ──────
+                    Theirs, on 22-11: "images should come in a separate
+                    column and the image should adjust" — so it has a narrow
+                    column of its own and the text does not reflow around
+                    it. And on 02-12: "in proforma, put image column beside
+                    Description of Goods", so the column sits where the eye
+                    looks for it, against the line it illustrates rather
+                    than out at the margin. */}
+                {showsPhoto && (
+                  <td className="border border-slate-300 px-1 py-1 align-middle text-center">
+                    {imageOf(l.productId) ? (
+                      <img src={imageOf(l.productId)} alt=""
+                        className="w-12 h-12 object-contain mx-auto" />
+                    ) : (
+                      <span className="text-slate-300 text-[10px]">—</span>
+                    )}
+                  </td>
+                )}
                 {showsHsn && <td className="border border-slate-300 px-2 py-1.5">{l.hsn}</td>}
                 {/* The aluminium line already carries every kilo on the
                     document. Repeating it against each section read as the
@@ -323,16 +335,13 @@ export default function QuoteDoc({ doc, kind, onClose }: {
                     : inr2(l.rate)}
                 </td>
                 <td className={`border border-slate-300 px-2 py-1.5 text-right tabular-nums ${summary ? 'font-bold' : 'font-medium'}`}>
-                  {lumpSum
+                  {/* ── No rate against every line ───────────────────
+                      Theirs, on 02-12: "remove GST slab per item, instead
+                      put tax slab here." It is stated once now, on the tax
+                      line at the foot. */}
+                  {lumpSum || !l.amount
                     ? <span className="text-slate-400">—</span>
-                    : l.amount
-                    ? <>
-                        {inr2(l.amount)}
-                        {showsSlab && (
-                          <sup className="text-[8px] text-slate-500 ml-0.5">{l.gst}%</sup>
-                        )}
-                      </>
-                    : <span className="text-slate-400">—</span>}
+                    : inr2(l.amount)}
                 </td>
               </tr>
             )})}
@@ -365,7 +374,9 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             {showTax && doc.tax > 0 && (
               <tr>
                 <td className="border border-slate-300 px-2 py-1.5" colSpan={(showsPhoto ? 1 : 0) + (showsHsn ? 3 : 2)}>
-                  Tax
+                  Tax{slabs.length
+                    ? ` — GST ${slabs.map(sl => sl.tag).join(', ')}`
+                    : ''}
                 </td>
                 <td className="border border-slate-300 px-2 py-1.5" colSpan={3} />
                 <td className="border border-slate-300 px-2 py-1.5 text-right tabular-nums">
@@ -392,11 +403,9 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             Quoted as a single lump sum for the whole supply. Section-wise rates are available on request.
           </p>
         )}
-        {showsSlab && kind !== 'Estimate' && (
-          <p className="text-[10px] text-slate-500 mt-1.5">
-            The small figure beside an amount is the GST rate that line carries.
-          </p>
-        )}
+        {/* The note that explained the small figure beside each amount has
+            gone with the figure itself — theirs, on 02-12. The slab is on
+            the tax line now, where it needs no explaining. */}
 
         {/* ── No bank details on an offer ───────────────────────────────
             Theirs, on 21-11 at 23:18: "remove bank details in ESTIMATE,

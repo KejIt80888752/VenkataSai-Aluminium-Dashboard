@@ -28,3 +28,44 @@ export function slabTag(gst: number, inter = false): string | null {
   const half = trim(whole / 2)
   return `GST ${half}/${half}`
 }
+
+/* ── The slabs a document carries, and what each one holds ─────────────────
+   Theirs, on 02-12: "remove GST slab per item, instead put tax slab here —
+   9/9, 6/6", against the block of totals at the foot of a bill.
+
+   Which is how a bill is read: a customer does not check twenty lines of
+   small print, they look at the foot and see that eighteen was charged on
+   this much and twelve on that much. So the rate comes off every line and
+   is stated once, slab by slab, in their own notation.
+
+   Taken off the lines that print, so what is summarised is exactly what is
+   on the paper.                                                           */
+export interface SlabRow {
+  whole: number
+  /** "9/9", "6/6", "2.5/2.5" */
+  tag: string
+  taxable: number
+  half: number
+  tax: number
+}
+
+export function slabSummary(
+  lines: { amount: number; gst: number }[],
+): SlabRow[] {
+  const by = new Map<number, number>()
+  for (const l of lines) {
+    if (!l.amount) continue
+    const whole = wholeOf(l.gst)
+    by.set(whole, +((by.get(whole) ?? 0) + l.amount).toFixed(2))
+  }
+  return [...by.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([whole, taxable]) => {
+      const half = +(whole / 2).toFixed(2)
+      return {
+        whole, taxable, half,
+        tag: `${+half.toFixed(2)}/${+half.toFixed(2)}`,
+        tax: +(taxable * whole / 100).toFixed(2),
+      }
+    })
+}
