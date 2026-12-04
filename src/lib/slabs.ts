@@ -69,3 +69,19 @@ export function slabSummary(
       }
     })
 }
+
+/* ── The rates a head takes on this document ───────────────────────────────
+   Theirs, on 03-12, which settles what 9/6 meant all along:
+
+     "SGST / CGST / IGST should be there only. If there are other slabs it
+      should mention. Like 18/12 — 9/6, 9/6"
+
+   The document carries 18 and 12. CGST takes nine of the one and six of the
+   other, and so does SGST, so each row is labelled 9/6: not one rate over
+   another, but every rate that head is taking on this paper. One slab and
+   the row reads CGST 9, which is the whole of what there is to say.      */
+export const halvesOf = (rows: SlabRow[]) =>
+  rows.map(r => +r.half.toFixed(2)).join('/')
+
+export const wholesOf = (rows: SlabRow[]) =>
+  rows.map(r => +r.whole.toFixed(2)).join('/')

@@ -9,7 +9,7 @@ import { DEFAULT_TERMS } from '@/data/terms'
 import { productById } from '@/data/productmaster'
 import { imageOf } from '@/lib/productimages'
 import { colourName, swatchOf, withColour, UNCOATED } from '@/data/colours'
-import { slabSummary } from '@/lib/slabs'
+import { slabSummary, wholesOf } from '@/lib/slabs'
 
 /* ── A quotation the customer can actually be handed ───────────────────────
    They asked us to look at what Tally and the rest already do — "we are
@@ -374,9 +374,13 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             {showTax && doc.tax > 0 && (
               <tr>
                 <td className="border border-slate-300 px-2 py-1.5" colSpan={(showsPhoto ? 1 : 0) + (showsHsn ? 3 : 2)}>
-                  Tax{slabs.length
-                    ? ` — GST ${slabs.map(sl => sl.tag).join(', ')}`
-                    : ''}
+                  {/* ── Only the slabs this document actually carries ──
+                      Theirs, on 03-12: "mention only whichever slab is
+                      applicable." It was printing a pair for each — 9/9,
+                      6/6 — which says the same thing twice. One line is
+                      one tax, so the rates it is made of are listed once:
+                      GST 18, or GST 18/12 where the job mixes series. */}
+                  Tax{slabs.length ? ` — GST ${wholesOf(slabs)}` : ''}
                 </td>
                 <td className="border border-slate-300 px-2 py-1.5" colSpan={3} />
                 <td className="border border-slate-300 px-2 py-1.5 text-right tabular-nums">
@@ -443,13 +447,11 @@ export default function QuoteDoc({ doc, kind, onClose }: {
             </ol>
           </div>
           <div className="text-right flex flex-col justify-between">
-            <p className="text-[10px] text-slate-500">
-              {isOffer
-                ? 'Please confirm in writing to convert this into an order.'
-                : kind === 'Proforma Invoice'
-                ? 'Please remit against this proforma to release despatch.'
-                : 'Certified that the particulars given above are true and correct.'}
-            </p>
+            {/* The sentence that sat above the signature is gone — theirs,
+                on 03-12, pointing at it on the bill and again on the
+                proforma. What the document is for is printed at the head of
+                it, and a line asking for the money back under the terms that
+                already ask for it is a line nobody reads. */}
             <div className="mt-10">
               <p className="text-[11px] font-semibold text-slate-900">For {COMPANY.name}</p>
               <p className="text-[10px] text-slate-500 mt-6">Authorised Signatory</p>

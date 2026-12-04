@@ -3,7 +3,7 @@ import { Printer, X } from 'lucide-react'
 import { COMPANY } from '@/data/company'
 import { productById } from '@/data/productmaster'
 import { colourName, swatchOf, withColour, UNCOATED } from '@/data/colours'
-import { slabSummary } from '@/lib/slabs'
+import { slabSummary, halvesOf, wholesOf } from '@/lib/slabs'
 import { CLIENTS } from '@/data/parties'
 import { inr2, fmtDate } from '@/lib/utils'
 import { nameFor } from '@/data/itemmaster'
@@ -204,46 +204,42 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
             <p className="text-slate-700">A/c: {COMPANY.bank.acNo} · IFSC: {COMPANY.bank.ifsc}</p>
           </div>
 
-          {/* ── The slabs, stated once ───────────────────────────────────
-              Theirs, on 02-12: the rate comes off every line and is put
-              here instead, written the way the trade writes it — 9/9 on the
-              eighteen, 6/6 on the twelve — with what each slab was charged
-              on beside it. A bill that mixes series shows a row for each.
+          {/* ── The heads, and the rates each one takes ──────────────────
+              Theirs, on 03-12: "SGST, CGST, IGST should be there only. If
+              there are other slabs it should mention. Like 18/12 — 9/6,
+              9/6." So the three heads are back, and where a bill carries
+              more than one slab the row says which rates it is taking:
+              CGST 9/6 is nine on the eighteen and six on the twelve. One
+              slab and it reads CGST 9.
 
               And "remove round off tab in display, direct round off in
-              figure": the invoice total is already the rounded figure, so
-              the line that announced the twenty paise is gone. */}
+              figure", on 02-12: the invoice total is already the rounded
+              figure, so the line announcing the twenty paise is gone. */}
           <table className="w-full text-[11px] self-start">
             <tbody>
               <tr>
-                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600">
-                  {inter ? 'IGST' : 'GST'}
-                </td>
-                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600 text-right">
-                  On Value
-                </td>
-                <td className="border border-slate-300 px-2 py-1 text-[9.5px] uppercase tracking-wide bg-slate-100 text-slate-600 text-right">
-                  Tax
-                </td>
-              </tr>
-              {slabs.map(sl => (
-                <tr key={sl.whole}>
-                  <td className="border border-slate-300 px-2 py-1 font-semibold tabular-nums">
-                    {inter ? `${sl.whole}%` : sl.tag}
-                  </td>
-                  <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(sl.taxable)}</td>
-                  <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(sl.tax)}</td>
-                </tr>
-              ))}
-              <tr>
-                <td className="border border-slate-300 px-2 py-1 font-semibold">Taxable Value</td>
+                <td className="border border-slate-300 px-2 py-1">Taxable Value</td>
                 <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(inv.taxable)}</td>
-                <td className="border border-slate-300 px-2 py-1 text-right tabular-nums font-semibold">
-                  {inr2(inter ? inv.igst : inv.cgst + inv.sgst)}
-                </td>
               </tr>
+              {inter ? (
+                <tr>
+                  <td className="border border-slate-300 px-2 py-1">IGST {wholesOf(slabs)}</td>
+                  <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(inv.igst)}</td>
+                </tr>
+              ) : (
+                <>
+                  <tr>
+                    <td className="border border-slate-300 px-2 py-1">CGST {halvesOf(slabs)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(inv.cgst)}</td>
+                  </tr>
+                  <tr>
+                    <td className="border border-slate-300 px-2 py-1">SGST {halvesOf(slabs)}</td>
+                    <td className="border border-slate-300 px-2 py-1 text-right tabular-nums">{inr2(inv.sgst)}</td>
+                  </tr>
+                </>
+              )}
               <tr className="bg-slate-800 text-white">
-                <td className="px-2 py-2 font-bold uppercase text-[11px] tracking-wide" colSpan={2}>Invoice Total</td>
+                <td className="px-2 py-2 font-bold uppercase text-[11px] tracking-wide">Invoice Total</td>
                 <td className="px-2 py-2 text-right font-bold tabular-nums text-[13px]">{inr2(inv.total)}</td>
               </tr>
               {/* ── No balance on the face of the bill ──────────────────
@@ -268,7 +264,8 @@ export default function InvoiceDoc({ inv, onClose }: { inv: Invoice; onClose: ()
             </ol>
           </div>
           <div className="text-right flex flex-col justify-between">
-            <p className="text-[10px] text-slate-500">Certified that the particulars given above are true and correct.</p>
+            {/* The line that certified the particulars is gone — theirs,
+                on 03-12. A signed bill says that by being signed. */}
             <div className="mt-10">
               <p className="text-[11px] font-semibold text-slate-900">For {COMPANY.name}</p>
               <p className="text-[10px] text-slate-500 mt-6">Authorised Signatory</p>

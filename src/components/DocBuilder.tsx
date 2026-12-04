@@ -627,6 +627,15 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
   /** Every term the shop has at its disposal, and the ones on this document. */
   const library = useTermsLibrary(kind)
   const chosen = useMemo(() => termsFromText(terms), [terms])
+  const [newTerm, setNewTerm] = useState('')
+  /** A point of their own: on this document, and in the list from now on. */
+  const addTerm = () => {
+    const t = newTerm.trim()
+    if (!t || chosen.includes(t)) { setNewTerm(''); return }
+    rememberTerms([t])
+    setTerms(termsToText([...chosen, t]))
+    setNewTerm('')
+  }
   const [vehicle, setVehicle] = useState('')
   const [ewayBill, setEwayBill] = useState('')
   const [remarks, setRemarks] = useState('')
@@ -2092,16 +2101,35 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
                     )
                   })}
                 </div>
-                <textarea className="input w-full !text-xs" rows={4} value={terms}
-                  onChange={e => setTerms(e.target.value)} />
+                {/* ── Adding one of their own ──────────────────────────
+                    Theirs, on 03-12: "how add a ticked point extra?" The
+                    box underneath was the answer and nobody would guess it.
+                    Typed here it goes on this document ticked, and joins
+                    the list above for every document after it. */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <input className="input !py-1 !text-xs flex-1 min-w-[16rem]" value={newTerm}
+                    placeholder="Another point — transport extra, delivery in 7 days…"
+                    onChange={e => setNewTerm(e.target.value)}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTerm() } }} />
+                  <button type="button" className="btn !py-1 !text-xs" disabled={!newTerm.trim()}
+                    onClick={addTerm}>
+                    <Plus size={13} /> Add it, ticked
+                  </button>
+                </div>
+                <details className="mt-2">
+                  <summary className="text-[11px] cursor-pointer" style={{ color: 'var(--text-4)' }}>
+                    Or write the whole list by hand
+                  </summary>
+                  <textarea className="input w-full !text-xs mt-1.5" rows={4} value={terms}
+                    onChange={e => setTerms(e.target.value)} />
+                </details>
                 <div className="flex flex-wrap items-center gap-2 mt-1.5">
                   <button type="button" className="btn-ghost !py-0.5 !text-[11px]"
                     onClick={() => setTerms(termsToText(DEFAULT_TERMS[kind]))}>
                     Back to the standard ones
                   </button>
                   <span className="text-[11px]" style={{ color: 'var(--text-4)' }}>
-                    One per line, and anything typed here joins the list above for the next document. They
-                    print at the foot of this one only — the standard set is untouched.
+                    They print at the foot of this document only — the standard set is untouched.
                   </span>
                 </div>
               </div>
