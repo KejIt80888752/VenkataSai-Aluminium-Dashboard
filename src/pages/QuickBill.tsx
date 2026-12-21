@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
+import { NumBox } from '@/components/NumBox'
 import {
   Mic, MicOff, ScanBarcode, Trash2, Receipt, CircleAlert, Check, Volume2, Wallet,
   Search, ChevronUp, ChevronDown, TriangleAlert, PackageCheck,
@@ -574,9 +575,9 @@ export default function QuickBill() {
                 )}
               </td>
               <td className="num">
-                <input type="number" min={1} className="input !w-20 !py-1 text-right tabular-nums !text-xs"
+                <NumBox className="input !w-20 !py-1 text-right tabular-nums !text-xs"
                   value={l.pcs}
-                  onChange={e => setLines(ls => ls.map(x => x.key === l.key ? { ...x, pcs: Math.max(1, Number(e.target.value)) } : x))} />
+                  onChange={n => setLines(ls => ls.map(x => x.key === l.key ? { ...x, pcs: Math.max(1, n) } : x))} />
               </td>
               <td className="num tabular-nums text-xs">{l.expectedKg}</td>
               <td className="num">

@@ -18,6 +18,7 @@ import { PICK_OPTIONS, productById } from '@/data/productmaster'
 import { kg as kgFmt, csvDownload, cn } from '@/lib/utils'
 import { useAliases } from '@/lib/useAliases'
 import { SectionPicker } from '@/components/SectionPicker'
+import { NumBox, KgBox } from '@/components/NumBox'
 import { useColours } from '@/data/colours'
 import { joinedSections, namesFor } from '@/lib/aliases'
 import { sectionName } from '@/data/catalogue'
@@ -116,9 +117,13 @@ export default function CoatBook() {
   const places = useMemo(() => ['All', ...placesOn(lines)], [lines])
   const shown = lines.filter(l => where === 'All' || l.place === where)
 
+  /* A figure half typed is not a figure. Nothing that is not a number
+     reaches the foot of the sheet — theirs, on 18-12: "it's not working",
+     against a column that read NaN. */
+  const num = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
   const totals = {
-    nos: sum(shown, l => l.nos),
-    kg: sum(shown, l => l.kg ?? 0),
+    nos: sum(shown, l => num(l.nos)),
+    kg: sum(shown, l => num(l.kg)),
     shared: shown.filter(l => l.kg === null && !isHardware(l) && !isRubber(l)).length,
   }
 
@@ -482,8 +487,8 @@ export default function CoatBook() {
 
                     <td className="num">
                       {entering ? (
-                        <input className="input !w-20 !py-1 text-right tabular-nums !text-xs" value={l.nos}
-                          onChange={e => setNos(l, Number(e.target.value) || 0)} />
+                        <NumBox className="input !w-20 !py-1 text-right tabular-nums !text-xs" value={l.nos}
+                          onChange={n => setNos(l, n)} />
                       ) : (
                         <span className="tabular-nums font-medium" style={{ color: 'var(--text-1)' }}>{l.nos}</span>
                       )}
@@ -491,11 +496,10 @@ export default function CoatBook() {
 
                     <td className="num">
                       {entering ? (
-                        <input className="input !w-24 !py-1 text-right tabular-nums !text-xs"
-                          value={l.kg ?? ''} placeholder="weighed above"
+                        <KgBox className="input !w-24 !py-1 text-right tabular-nums !text-xs"
+                          value={l.kg} placeholder="weighed above"
                           title="Leave it blank where this row went on the scale with the one above it"
-                          onChange={e => book.update(l.id,
-                            { kg: e.target.value === '' ? null : Number(e.target.value) })} />
+                          onChange={kg => book.update(l.id, { kg })} />
                       ) : (
                         <span className="tabular-nums text-xs"
                           style={{ color: l.kg === null && !isHardware(l) && !isRubber(l) ? 'var(--text-4)' : undefined }}

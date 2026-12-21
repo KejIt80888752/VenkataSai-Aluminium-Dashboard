@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { KgBox } from '@/components/NumBox'
 import {
   Scale, Boxes, Plus, Trash2, Ruler, Send, FileSpreadsheet, Printer,
   FileInput, ChevronRight, ChevronLeft,
@@ -673,15 +674,14 @@ export default function PurchaseDC() {
                         onChange={e => patch(r.slNo, { nos: Number(e.target.value) || 0 }, 'nos')} />
                     </td>
                     <td className="num">
-                      <input className="input !w-20 !py-1 text-right tabular-nums !text-xs"
-                        value={rangeOf(r) ?? ''} placeholder="—"
+                      <KgBox className="input !w-20 !py-1 text-right tabular-nums !text-xs"
+                        value={rangeOf(r)} placeholder="—"
                         title="What a piece of this ought to weigh. Times the count, it gives the weight."
-                        onChange={e => patch(r.slNo,
-                          { weightRange: e.target.value === '' ? null : Number(e.target.value) }, 'range')} />
+                        onChange={weightRange => patch(r.slNo, { weightRange }, 'range')} />
                     </td>
                     <td className="num">
-                      <input className="input !w-24 !py-1 text-right tabular-nums !text-xs"
-                        value={r.kg ?? ''} placeholder="weighed above"
+                      <KgBox className="input !w-24 !py-1 text-right tabular-nums !text-xs"
+                        value={r.kg} placeholder="weighed above"
                         style={bad || off !== null && Math.abs(off) > OFF_RANGE_LIMIT ? {
                           borderColor: 'var(--amber)',
                           background: 'color-mix(in srgb, var(--amber) 8%, transparent)',
@@ -691,8 +691,7 @@ export default function PurchaseDC() {
                           : off !== null && Math.abs(off) > OFF_RANGE_LIMIT
                           ? `${off > 0 ? '+' : ''}${off}% against its weight range`
                           : undefined}
-                        onChange={e => patch(r.slNo,
-                          { kg: e.target.value === '' ? null : Number(e.target.value) }, 'kg')} />
+                        onChange={kg => patch(r.slNo, { kg }, 'kg')} />
                       {off !== null && Math.abs(off) > OFF_RANGE_LIMIT && (
                         <p className="text-[10px] text-right mt-0.5 tabular-nums"
                           style={{ color: 'var(--amber)' }}>{off > 0 ? '+' : ''}{off}% off range</p>

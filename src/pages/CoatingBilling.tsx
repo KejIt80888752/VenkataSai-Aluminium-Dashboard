@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react'
+import { NumBox } from '@/components/NumBox'
 import { SprayCan, IndianRupee, Ruler, Sliders, RotateCcw, Receipt, Plus, Minus } from 'lucide-react'
 import { PageHead, Stat, ExportBtn, TableCard, Modal, Select } from '@/components/ui'
 import { POWDER_SHADES, PCUS } from '@/data/locations'
@@ -139,9 +140,9 @@ export default function CoatingBilling() {
                 <div key={p.id} className="flex items-center justify-between gap-3">
                   <span className="text-sm truncate" style={{ color: 'var(--text-2)' }}>{p.code} — {p.name.split('—')[0].trim()}</span>
                   {editing
-                    ? <input type="number" step="0.1" className="input !w-24 !py-1 text-right tabular-nums"
+                    ? <NumBox className="input !w-24 !py-1 text-right tabular-nums"
                         value={rates.base[p.id]}
-                        onChange={e => setRates(r => ({ ...r, base: { ...r.base, [p.id]: Number(e.target.value) } }))} />
+                        onChange={n => setRates(r => ({ ...r, base: { ...r.base, [p.id]: n } }))} />
                     : <span className="font-semibold tabular-nums shrink-0" style={{ color: 'var(--text-1)' }}>{inr2(rates.base[p.id])}</span>}
                 </div>
               ))}
@@ -155,9 +156,9 @@ export default function CoatingBilling() {
                 <div key={s.code} className="flex items-center justify-between gap-3">
                   <span className="text-sm truncate" style={{ color: 'var(--text-2)' }}>{s.name}</span>
                   {editing
-                    ? <input type="number" step="0.1" className="input !w-24 !py-1 text-right tabular-nums"
+                    ? <NumBox className="input !w-24 !py-1 text-right tabular-nums"
                         value={rates.surcharge[s.code]}
-                        onChange={e => setRates(r => ({ ...r, surcharge: { ...r.surcharge, [s.code]: Number(e.target.value) } }))} />
+                        onChange={n => setRates(r => ({ ...r, surcharge: { ...r.surcharge, [s.code]: n } }))} />
                     : <span className="font-medium tabular-nums shrink-0" style={{ color: rates.surcharge[s.code] ? 'var(--text-1)' : 'var(--text-4)' }}>
                         {rates.surcharge[s.code] ? '+' + inr2(rates.surcharge[s.code]) : '—'}
                       </span>}
@@ -193,9 +194,9 @@ export default function CoatingBilling() {
                     {COATABLE.find(p => p.code === s.code)?.name ?? s.code}
                   </span>
                   {editing
-                    ? <input type="number" step="0.01" className="input !w-20 !py-1 text-right tabular-nums !text-xs"
+                    ? <NumBox className="input !w-20 !py-1 text-right tabular-nums !text-xs"
                         value={rates.sqftPerFt[s.code]}
-                        onChange={e => setRates(r => ({ ...r, sqftPerFt: { ...r.sqftPerFt, [s.code]: Number(e.target.value) } }))} />
+                        onChange={n => setRates(r => ({ ...r, sqftPerFt: { ...r.sqftPerFt, [s.code]: n } }))} />
                     : <span className="text-xs font-medium tabular-nums shrink-0" style={{ color: 'var(--text-1)' }}>{rates.sqftPerFt[s.code]}</span>}
                 </div>
               ))}
@@ -323,8 +324,8 @@ function Stepper({ label, hint, value, editing, onChange }: {
         {editing ? (
           <div className="flex items-center gap-1 shrink-0">
             <button className="btn-ghost !px-1.5 !py-1" onClick={() => onChange(+(value - 1).toFixed(2))} aria-label={`Reduce ${label}`}><Minus size={12} /></button>
-            <input type="number" step="0.5" className="input !w-16 !py-1 text-right tabular-nums !text-xs"
-              value={value} onChange={e => onChange(Number(e.target.value))} />
+            <NumBox className="input !w-16 !py-1 text-right tabular-nums !text-xs"
+              value={value} onChange={onChange} />
             <button className="btn-ghost !px-1.5 !py-1" onClick={() => onChange(+(value + 1).toFixed(2))} aria-label={`Increase ${label}`}><Plus size={12} /></button>
           </div>
         ) : (
