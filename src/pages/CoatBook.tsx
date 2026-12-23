@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import {
   Palette, PackageCheck, TriangleAlert, CircleCheck, Scale, Boxes, HelpCircle, Link2, Clock,
   ArrowLeftRight, Warehouse, Plus, Trash2, PencilLine, Undo2, FileText, Truck, Calendar,
+  Printer, QrCode, Smartphone,
 } from 'lucide-react'
 import { PageHead, Stat, Select, ExportBtn, TableCard, Empty } from '@/components/ui'
 import {
@@ -25,6 +26,9 @@ import { NumBox, KgBox } from '@/components/NumBox'
 import { useColours } from '@/data/colours'
 import { joinedSections, namesFor } from '@/lib/aliases'
 import { sectionName } from '@/data/catalogue'
+import Qr from '@/components/Qr'
+import { dcScanUrl } from '@/lib/qr'
+import CoatDcDoc from '@/components/CoatDcDoc'
 
 /* ── The coating book, as the shop asked for it on 20-11-2026 ──────────────
    "Where is the total? Total quantity, total received weight." — at the foot
@@ -80,6 +84,7 @@ const dmy = (iso: string) => {
 
 export default function CoatBook() {
   const [tab, setTab] = useState<Tab>('loaded')
+  const [printing, setPrinting] = useState(false)
   const [where, setWhere] = useState('All')
   const [entering, setEntering] = useState(false)
   /* The challan being written, and the form that opens a new one. */
@@ -542,6 +547,12 @@ export default function CoatBook() {
                 onClick={openForm}>
                 <Plus size={12} /> New {isReceived ? 'received' : 'loaded'} DC
               </button>
+              {activeDc && (
+                <button className="btn-ghost !py-1 !text-[11.5px]" onClick={() => setPrinting(true)}
+                  title={`Print ${isReceived ? 'receipt' : 'delivery'} challan ${activeDc.no} with its QR`}>
+                  <Printer size={12} /> Print DC {activeDc.no}
+                </button>
+              )}
             </>
           ) : (
             <>
@@ -989,6 +1000,48 @@ export default function CoatBook() {
         )}
       </div>
 
+      {/* ── The square that goes out with the lorry ───────────────────── */}
+      {onDcTab && activeDc && (
+        <div className="card mb-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-1">
+            <p className="section-title text-base flex items-center gap-2">
+              <QrCode size={15} className="text-brand" />
+              The QR on {isReceived ? 'receipt' : 'DC'} {activeDc.no}
+            </p>
+            <button className="btn-outline !py-1 !text-[11.5px]" onClick={() => setPrinting(true)}>
+              <Printer size={13} /> Print this challan
+            </button>
+          </div>
+          <p className="section-sub mb-4 max-w-3xl">
+            Every challan carries a square of its own. Point a phone at it and the book opens on that
+            challan — what went out on it, what has come back, and what is still standing in the
+            coater's yard. Nobody turns a page and nothing is typed.
+          </p>
+
+          <div className="flex flex-wrap items-start gap-5">
+            <div className="shrink-0">
+              <Qr value={dcScanUrl(activeDc.id)} px={132} light />
+              <p className="text-[10.5px] mt-1.5 text-center" style={{ color: 'var(--text-4)' }}>
+                {isReceived ? 'RC' : 'DC'} {activeDc.no} · {dmy(activeDc.date)}
+              </p>
+            </div>
+
+            <div className="flex-1 min-w-[16rem] space-y-2.5">
+              <Point icon={Link2} t="It holds the link, not the figures"
+                d="A balance printed into the code would be a photograph of the day it was printed. The next lorry back makes it wrong, and a square that says 19 when 40 are out is worse than no square at all. This one always reads the book as it stands." />
+              <Point icon={Smartphone} t="Any phone camera reads it"
+                d="No app to install. It is the shop's own book, so a phone that is not signed in is asked to sign in once and then lands on the challan it was pointed at, not on the front page." />
+              <Point icon={Printer} t="It prints on the challan itself"
+                d="Bottom left of the sheet that goes with the lorry, beside the signatures. Print it, or save it as a PDF, the same way the bill and the quotation already print." />
+              <p className="text-[10.5px] font-mono break-all pt-1"
+                style={{ color: 'var(--text-4)', borderTop: '1px solid var(--border-2)' }}>
+                {dcScanUrl(activeDc.id)}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ── What has not come back ────────────────────────────────────── */}
       <div className="card mb-5"
         style={{ borderColor: pending.length ? 'var(--red)' : 'var(--green)' }}>
@@ -1217,6 +1270,23 @@ export default function CoatBook() {
           ))}
         </div>
       </div>
+
+      {printing && activeDc && (
+        <CoatDcDoc dc={activeDc} lines={lines}
+          bal={byDc.find(b => b.dc.id === (activeDc.kind === 'loaded' ? activeDc.id : activeDc.against))}
+          onClose={() => setPrinting(false)} />
+      )}
     </div>
   )
 }
+
+/* One of the three things worth saying about the square, beside it. */
+const Point = ({ icon: Icon, t, d }: { icon: typeof QrCode; t: string; d: string }) => (
+  <div className="flex items-start gap-2.5">
+    <Icon size={14} className="mt-0.5 shrink-0" style={{ color: 'var(--brand)' }} />
+    <div>
+      <p className="text-[12.5px] font-medium" style={{ color: 'var(--text-1)' }}>{t}</p>
+      <p className="text-[11.5px] leading-relaxed mt-0.5" style={{ color: 'var(--text-3)' }}>{d}</p>
+    </div>
+  </div>
+)

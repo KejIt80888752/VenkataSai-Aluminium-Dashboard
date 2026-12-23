@@ -1,4 +1,4 @@
-import { HashRouter, Routes, Route, Navigate } from 'react-router-dom'
+import { HashRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { AuthProvider, useAuth } from '@/hooks/useAuth'
 import { DarkModeProvider } from '@/hooks/useDarkMode'
 import DashboardLayout from '@/components/layout/DashboardLayout'
@@ -59,16 +59,29 @@ import DcFlow          from '@/pages/DcFlow'
 import Stats           from '@/pages/Stats'
 import CalendarPage    from '@/pages/Calendar'
 import ChatPdf         from '@/pages/ChatPdf'
+import ScanDc          from '@/pages/ScanDc'
 
+/* ── Signing in, and landing where you were going ──────────────────────────
+   A QR on a challan is scanned on a phone that may not be signed in, and
+   sending it to the dashboard's front page loses the challan it was pointed
+   at — the man in the yard then has to find it by hand, which is the whole
+   thing the square was printed to save. So where he was going is carried
+   through the sign-in and he arrives on it. */
 function Guard({ children }: { children: React.ReactNode }) {
   const { user } = useAuth()
-  return user ? <>{children}</> : <Navigate to="/login" replace />
+  const loc = useLocation()
+  if (user) return <>{children}</>
+  return <Navigate to="/login" replace state={{ from: loc.pathname + loc.search }} />
 }
 
 function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      {/* A scanned challan opens on its own, without the sidebar and the rest
+          of the dashboard around it — it is read on a phone in a yard. It is
+          still behind the sign-in: it is the shop's own book. */}
+      <Route path="/scan/dc/:id" element={<Guard><ScanDc /></Guard>} />
       <Route path="/*" element={
         <Guard>
           <DashboardLayout>

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth, DEMO_USERS } from '@/hooks/useAuth'
 import { COMPANY } from '@/data/company'
 import { Eye, EyeOff, MapPin, Phone, Mail, LogIn } from 'lucide-react'
@@ -7,6 +7,10 @@ import { Eye, EyeOff, MapPin, Phone, Mail, LogIn } from 'lucide-react'
 export default function Login() {
   const { login } = useAuth()
   const nav = useNavigate()
+  const loc = useLocation()
+  /* Where they were headed before the sign-in stopped them — a scanned
+     challan, usually. The front page where there was nowhere. */
+  const back = (loc.state as { from?: string } | null)?.from || '/'
   const [email, setEmail] = useState('admin@venkatasaialuminium.com')
   const [pw, setPw]       = useState('admin123')
   const [show, setShow]   = useState(false)
@@ -14,7 +18,7 @@ export default function Login() {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (login(email, pw)) nav('/')
+    if (login(email, pw)) nav(back, { replace: true })
     else setErr('Invalid email or password. Try one of the demo logins below.')
   }
 
