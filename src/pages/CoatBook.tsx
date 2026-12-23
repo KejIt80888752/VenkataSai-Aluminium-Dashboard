@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react'
 import {
   Palette, PackageCheck, TriangleAlert, CircleCheck, Scale, Boxes, HelpCircle, Link2, Clock,
-  ArrowLeftRight, Warehouse, Plus, Trash2, PencilLine, Undo2,
+  ArrowLeftRight, Warehouse, Plus, Trash2, PencilLine, Undo2, FileText, Truck, Calendar,
 } from 'lucide-react'
 import { PageHead, Stat, Select, ExportBtn, TableCard, Empty } from '@/components/ui'
 import {
@@ -13,6 +13,9 @@ import {
   useCoatBook, placesOn, newLine, composeName, composeCode,
   COLOUR_OPTIONS, SHEET_META, type BookLine, type SheetId,
 } from '@/lib/coatbook-store'
+import { useCoatDcs, newDc, nextDcNo, coatersOn, type CoatDc } from '@/lib/coatdc'
+import { balanceByDc, balanceByParty } from '@/lib/coatbalance'
+import { PARTY_CODES, LOCATION_CODES, expandCode } from '@/data/partycodes'
 import { reconcile, reconTotals } from '@/data/coatrecon'
 import { PICK_OPTIONS, productById } from '@/data/productmaster'
 import { kg as kgFmt, csvDownload, cn } from '@/lib/utils'
@@ -54,21 +57,49 @@ const pct = (n: number | null) => n === null ? '—' : `${n > 0 ? '+' : ''}${n}%
 const pctTone = (n: number | null) =>
   n === null ? 'var(--text-4)' : Math.abs(n) <= 8 ? 'var(--green)' : 'var(--amber, #f59e0b)'
 
+/* ── The book, as they asked for it on 23-12 ───────────────────────────────
+   "Loaded DC, Received DC and Balance list." Their three dated sheets were
+   one week of the shop's life; a challan is how it actually runs. The opening
+   sheet stays beside them as what was lying before any of it moved. */
+type Tab = 'loaded' | 'received' | 'balance' | 'opening'
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'loaded',   label: 'Loaded DC'   },
+  { id: 'received', label: 'Received DC' },
+  { id: 'balance',  label: 'Balance list' },
+  { id: 'opening',  label: 'Opening 01-09' },
+]
+
+/** M1 → PC1 → Shop, and the tab each stop opens. */
+const FLOW_TAB: Tab[] = ['opening', 'loaded', 'received']
+
+const dmy = (iso: string) => {
+  const [y, m, d] = iso.split('-')
+  return d && m && y ? `${d}-${m}-${y.slice(2)}` : iso
+}
+
 export default function CoatBook() {
-  const [sheetId, setSheetId] = useState<SheetId>('received')
+  const [tab, setTab] = useState<Tab>('loaded')
   const [where, setWhere] = useState('All')
   const [entering, setEntering] = useState(false)
+  /* The challan being written, and the form that opens a new one. */
+  const [pickedDc, setPickedDc] = useState('')
+  const [making, setMaking] = useState(false)
+  const [form, setForm] = useState({ no: '', date: '', party: 'PC1', place: '', against: '' })
   /* ── The first godown has to come from somewhere ──────────────────────
      Theirs, on 02-12: "coating book — unable to enter." They were right and
      it was a dead end of our own making. A line is added at the godown
      picked above it, the godowns are read off the lines already in the
      book, and an empty book has none — so the button was greyed out with a
      note underneath telling them to pick one of the nothing that was
-     there. The name is typed once here and the first line opens under it. */
+     there. The name is typed once here and the first line opens under it.
+     On the two challan tabs this is the challan itself; on the opening
+     sheet, which stands on no challan, it is still the place. */
   const [naming, setNaming] = useState(false)
   const [placeName, setPlaceName] = useState('')
 
   const book = useCoatBook()
+  const dcs = useCoatDcs()
   /* One colour list across the whole dashboard — see src/data/colours.ts.
      The short forms are the same ones their coating sheets use, so nothing
      here changes; what it adds is that a colour added anywhere is on this
@@ -79,9 +110,30 @@ export default function CoatBook() {
     for (const c of COLOUR_OPTIONS) if (!keys.includes(c.key)) keys.push(c.key)
     return keys
   }, [colours])
+  /* Which of their sheets the tab is writing on. The two challan tabs write
+     on the loaded and received sheets; the balance tab writes on nothing. */
+  const sheetId: SheetId = tab === 'opening' ? 'opening' : tab === 'received' ? 'received' : 'loaded'
+  const isReceived = tab === 'received'
+  const onDcTab = tab === 'loaded' || tab === 'received'
   const meta = SHEET_META.find(m => m.id === sheetId)!
-  const sheet = meta.label
   const OPENING = book.opening, LOADED = book.loaded, RECEIVED = book.received
+
+  /* ── The challan being written ────────────────────────────────────────
+     Picked above the table and carried by every line under it, the same way
+     the godown is. Nothing picked, or picked on the other tab, falls back to
+     the newest challan of this kind rather than showing an empty sheet. */
+  const dcList = isReceived ? dcs.received : dcs.loaded
+  const activeDc: CoatDc | undefined = useMemo(() => {
+    const picked = dcs.byId.get(pickedDc)
+    if (picked && picked.kind === (isReceived ? 'received' : 'loaded')) return picked
+    return dcList[0]
+  }, [pickedDc, dcs.byId, dcList, isReceived])
+
+  const sheet = onDcTab
+    ? activeDc
+      ? `${isReceived ? 'Received DC' : 'Loaded DC'} ${activeDc.no} · ${dmy(activeDc.date)}`
+      : `${isReceived ? 'Received DC' : 'Loaded DC'} — none written yet`
+    : meta.label
 
   const { map: aliasMap, ours: ourSectionFor, teach } = useAliases('coatbook')
 
@@ -97,8 +149,9 @@ export default function CoatBook() {
   const unmapped = codes.filter(c => !ourSectionFor(c.code))
   const joined = useMemo(() => joinedSections(aliasMap), [aliasMap])
 
-  const lines = book.of(sheetId)
-  const isReceived = sheetId === 'received'
+  /* On a challan tab the sheet is that challan's lines; on the opening sheet
+     it is their paper, filtered by the place picked above it. */
+  const lines = onDcTab ? (activeDc ? book.onDc(activeDc.id) : []) : book.of('opening')
 
   /* A godown exists once a line stands at it, so naming one opens its first
      line straight away rather than leaving a tab with nothing under it. */
@@ -115,7 +168,55 @@ export default function CoatBook() {
   /* The godown, or the route, picked once above the table and carried by
      every line entered under it. */
   const places = useMemo(() => ['All', ...placesOn(lines)], [lines])
-  const shown = lines.filter(l => where === 'All' || l.place === where)
+  const shown = onDcTab ? lines : lines.filter(l => where === 'All' || l.place === where)
+
+  /* ── Opening a challan ────────────────────────────────────────────────
+     Their challan numbers come off a printed book, so the number is typed;
+     the one after the last is offered and nothing else is invented. The
+     coater and the place are picked once, here, and never asked again on a
+     row — which is their own rule, given on 20-11, about the godown. */
+  const coaters = useMemo(
+    () => coatersOn(dcs.all, PARTY_CODES.filter(p => p.kind === 'coater').map(p => p.code)),
+    [dcs.all],
+  )
+  const fromPlaces = useMemo(() => [
+    ...PARTY_CODES.filter(p => p.kind !== 'coater').map(p => p.code),
+    ...LOCATION_CODES.map(l => l.code),
+  ], [])
+  const toPlaces = useMemo(() => LOCATION_CODES.map(l => l.code), [])
+
+  const openForm = () => {
+    setForm({
+      no: nextDcNo(dcs.all, isReceived ? 'received' : 'loaded'),
+      date: new Date().toISOString().slice(0, 10),
+      party: coaters[0] ?? 'PC1',
+      place: (isReceived ? toPlaces[0] : fromPlaces[0]) ?? '',
+      against: isReceived ? (dcs.loaded[0]?.id ?? '') : '',
+    })
+    setMaking(true)
+  }
+
+  const startDc = () => {
+    const no = form.no.trim()
+    if (!no) return
+    const d = newDc(isReceived ? 'received' : 'loaded', no, form.party, form.place)
+    d.date = form.date || d.date
+    d.against = isReceived ? form.against : ''
+    dcs.add(d)
+    setPickedDc(d.id)
+    setMaking(false)
+    setEntering(true)
+    /* A challan with nothing on it is a number, not a challan — its first
+       line opens with it. */
+    book.add(newLine(isReceived ? 'received' : 'loaded', placeFor(d), d.date, d.id))
+  }
+
+  /* What a line of this challan says in the place column the shop never
+     sees: their own route style going out, the godown coming back. */
+  function placeFor(d: CoatDc) {
+    if (d.kind === 'received') return d.place || d.party
+    return d.place && !d.place.includes('·') ? `${d.place} TO ${d.party}` : d.party
+  }
 
   /* A figure half typed is not a figure. Nothing that is not a number
      reaches the foot of the sheet — theirs, on 18-12: "it's not working",
@@ -132,6 +233,15 @@ export default function CoatBook() {
   const rt = useMemo(() => reconTotals(recon, RECEIVED), [recon, RECEIVED])
   const pending = recon.filter(r => r.pendingNos > 0)
   const extra = recon.filter(r => r.extraNos > 0)
+
+  /* ── The balance list ───────────────────────────────────────────────── */
+  const byDc = useMemo(() => balanceByDc(dcs.all, book.lines), [dcs.all, book.lines])
+  const byParty = useMemo(() => balanceByParty(dcs.all, book.lines), [dcs.all, book.lines])
+  const outstanding = byParty.reduce((s, p) => s + p.pendingNos, 0)
+  const head = byParty.reduce((a, p) => ({
+    sentNos: a.sentNos + p.sentNos, sentKg: +(a.sentKg + p.sentKg).toFixed(2),
+    backNos: a.backNos + p.backNos, backKg: +(a.backKg + p.backKg).toFixed(2),
+  }), { sentNos: 0, sentKg: 0, backNos: 0, backKg: 0 })
 
   /* ── One section, several colours ───────────────────────────────────── */
   const bySection = useMemo(() => {
@@ -235,8 +345,25 @@ export default function CoatBook() {
     })
   }
 
-  const exportCsv = () => csvDownload('vsa-coating-book.csv', [
-    [`Coating book — ${sheet}`, where === 'All' ? 'all places' : where],
+  const exportBalance = () => csvDownload('vsa-coating-balance.csv', [
+    ['Coating balance — what is still at the coater', dmy(new Date().toISOString().slice(0, 10))],
+    [], ['By coater'],
+    ['Coater', 'Loaded DCs', 'Received DCs', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg', 'Balance nos', 'Weight %'],
+    ...byParty.map(p => [expandCode(p.party), p.loadedDcs, p.receivedDcs,
+      p.sentNos, p.sentKg, p.backNos, p.backKg, p.pendingNos, p.kgPct ?? '']),
+    [], ['By challan'],
+    ['Loaded DC', 'Date', 'Coater', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg', 'Balance nos', 'Received DCs', 'Status'],
+    ...byDc.map(b => [b.dc.no, dmy(b.dc.date), b.dc.party, b.sentNos, b.sentKg, b.backNos, b.backKg,
+      b.pendingNos, b.returns.map(r => r.no).join(' + ') || '—',
+      b.closed ? 'Closed' : b.backNos ? 'Part received' : 'Nothing back']),
+    [], ['Product by product, still out'],
+    ['Coater', 'Code', 'Product', 'Sent nos', 'Back nos', 'Balance nos', 'Came back as'],
+    ...byParty.flatMap(p => p.pending.map(r =>
+      [p.party, r.code, r.name, r.sentNos, r.recvNos, r.pendingNos, r.colours.join(', ')])),
+  ])
+
+  const exportCsv = () => tab === 'balance' ? exportBalance() : csvDownload('vsa-coating-book.csv', [
+    [`Coating book — ${sheet}`, onDcTab ? (activeDc ? expandCode(activeDc.party) : '') : where === 'All' ? 'all places' : where],
     [], ['Code', 'Product Name', 'Qty (nos)', 'Weight (kgs)', 'Kg / Piece', 'Colour'],
     ...shown.map(l => [l.code ?? '', l.name, l.nos, l.kg ?? '',
       l.kg && l.nos ? +(l.kg / l.nos).toFixed(3) : '', colourOf(l)]),
@@ -275,7 +402,7 @@ export default function CoatBook() {
   return (
     <div>
       <PageHead title="Coating Book"
-        sub="Your own three sheets — what was lying, what went to the coater, what came back">
+        sub="Challan by challan — what went to the coater, what came back, and what is still with him">
         <ExportBtn onClick={exportCsv} />
       </PageHead>
 
@@ -289,11 +416,11 @@ export default function CoatBook() {
           {flow.map((f, i) => (
             <div key={f.key} className="flex items-stretch gap-2 flex-1 min-w-[12rem]">
               <button type="button"
-                onClick={() => setSheetId(SHEET_META[i].id)}
+                onClick={() => setTab(FLOW_TAB[i])}
                 className="flex-1 text-left rounded-lg p-3 transition-colors"
                 style={{
-                  background: SHEET_META[i].id === sheetId ? 'var(--brand-soft)' : 'var(--bg-card2)',
-                  border: `1px solid ${SHEET_META[i].id === sheetId ? 'var(--brand)' : 'var(--border-2)'}`,
+                  background: FLOW_TAB[i] === tab ? 'var(--brand-soft)' : 'var(--bg-card2)',
+                  border: `1px solid ${FLOW_TAB[i] === tab ? 'var(--brand)' : 'var(--border-2)'}`,
                 }}>
                 <p className="text-[11px] uppercase tracking-wide font-semibold"
                   style={{ color: 'var(--text-1)' }}>{f.title}</p>
@@ -322,10 +449,23 @@ export default function CoatBook() {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
-        <Stat label="Total Quantity" value={`${totals.nos} nos`} icon={Boxes} tone="brand"
-          sub={`${shown.length} lines on ${sheet.toLowerCase()}`} />
-        <Stat label="Total Weight" value={kgFmt(totals.kg)} icon={Scale} tone="violet"
-          sub={totals.shared ? `${totals.shared} rows share a weighment above` : 'every row weighed on its own'} />
+        {tab === 'balance' ? (
+          <>
+            <Stat label="Loaded Out" value={`${head.sentNos} nos`} icon={Boxes} tone="brand"
+              sub={`${kgFmt(head.sentKg)} on ${dcs.loaded.length} ${dcs.loaded.length === 1 ? 'challan' : 'challans'}`} />
+            <Stat label="Received Back" value={`${head.backNos} nos`} icon={PackageCheck} tone="violet"
+              sub={`${kgFmt(head.backKg)} on ${dcs.received.length} ${dcs.received.length === 1 ? 'challan' : 'challans'}`} />
+          </>
+        ) : (
+          <>
+            <Stat label="Total Quantity" value={`${totals.nos} nos`} icon={Boxes} tone="brand"
+              sub={onDcTab
+                ? `${shown.length} ${shown.length === 1 ? 'line' : 'lines'} on this challan`
+                : `${shown.length} lines on ${sheet.toLowerCase()}`} />
+            <Stat label="Total Weight" value={kgFmt(totals.kg)} icon={Scale} tone="violet"
+              sub={totals.shared ? `${totals.shared} rows share a weighment above` : 'every row weighed on its own'} />
+          </>
+        )}
         <Stat label="Received Against Sent" value={pct(rt.kgPct)} icon={ArrowLeftRight}
           tone={rt.kgPct !== null && Math.abs(rt.kgPct) <= 8 ? 'green' : 'amber'}
           sub={`${kgFmt(rt.recvKg)} back against ${kgFmt(rt.sentKg)} out`} />
@@ -338,63 +478,107 @@ export default function CoatBook() {
       <div className="card mb-5">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
           <div>
-            <p className="section-title text-base">{sheet}</p>
+            <p className="section-title text-base">
+              {tab === 'balance' ? 'Balance list — what is still at the coater' : sheet}
+            </p>
             <p className="section-sub">
-              {entering
+              {tab === 'balance'
+                ? 'Everything loaded out against everything received back — by coater, and challan by challan'
+                : entering
                 ? 'Pick the product and the shade — the name writes itself the way you write it'
+                : onDcTab && activeDc
+                ? `${expandCode(activeDc.party)} · ${activeDc.kind === 'loaded' ? 'out from' : 'back to'} ${activeDc.place || '—'}`
                 : 'Your columns, your order — code, product name, qty, weight'}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
-            {SHEET_META.map(m => (
-              <button key={m.id} onClick={() => { setSheetId(m.id); setWhere('All') }}
+            {TABS.map(t => (
+              <button key={t.id}
+                onClick={() => { setTab(t.id); setWhere('All'); setEntering(false); setMaking(false) }}
                 className={cn('px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors',
-                  m.id === sheetId ? 'text-white' : 'btn-ghost')}
-                style={m.id === sheetId ? { background: 'var(--brand)' } : undefined}>{m.label}</button>
+                  t.id === tab ? 'text-white' : 'btn-ghost')}
+                style={t.id === tab ? { background: 'var(--brand)' } : undefined}>
+                {t.label}
+                {t.id === 'balance' && outstanding > 0 && (
+                  <span className="ml-1.5 tabular-nums"
+                    style={{ color: t.id === tab ? 'rgba(255,255,255,.75)' : 'var(--red)' }}>
+                    {outstanding}
+                  </span>
+                )}
+              </button>
             ))}
           </div>
         </div>
 
-        {/* The godown, picked once for every line below it. */}
+        {/* The challan — or, on the opening sheet, the godown — picked once
+            for every line below it. */}
+        {tab !== 'balance' && (
         <div className="flex flex-wrap items-center gap-2 pb-3 mb-1"
           style={{ borderBottom: '1px solid var(--border-2)' }}>
           <span className="text-[11px] flex items-center gap-1.5 mr-1" style={{ color: 'var(--text-4)' }}>
-            <Warehouse size={12} /> {isReceived ? 'Received at' : 'Route'}
+            {onDcTab ? <FileText size={12} /> : <Warehouse size={12} />}
+            {onDcTab ? (isReceived ? 'Received DC' : 'Loaded DC') : 'Route'}
           </span>
-          {places.map(p => (
-            <button key={p} onClick={() => setWhere(p)}
-              className={cn('px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors',
-                p === where ? 'text-white' : 'btn-ghost')}
-              style={p === where ? { background: 'var(--brand)' } : undefined}>
-              {p === 'All' ? 'All' : p}
-            </button>
-          ))}
 
-          {naming ? (
-            <span className="flex items-center gap-1.5">
-              <input autoFocus className="input !py-1 !text-[11.5px] w-40"
-                placeholder={isReceived ? 'Where it came back to' : 'Which coater it went to'}
-                value={placeName}
-                onChange={e => setPlaceName(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') startPlace()
-                  if (e.key === 'Escape') { setNaming(false); setPlaceName('') }
-                }} />
-              <button className="btn !py-1 !text-[11px]" disabled={!placeName.trim()} onClick={startPlace}>
-                <Plus size={12} /> Start it
+          {onDcTab ? (
+            <>
+              {dcList.map(d => (
+                <button key={d.id} onClick={() => { setPickedDc(d.id); setEntering(false); setMaking(false) }}
+                  title={`${expandCode(d.party)} · ${d.place || '—'}${d.note ? ` · ${d.note}` : ''}`}
+                  className={cn('px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors',
+                    d.id === activeDc?.id ? 'text-white' : 'btn-ghost')}
+                  style={d.id === activeDc?.id ? { background: 'var(--brand)' } : undefined}>
+                  {d.no}
+                  <span className="ml-1.5 font-normal opacity-70 tabular-nums">{dmy(d.date)}</span>
+                </button>
+              ))}
+              {dcList.length === 0 && (
+                <span className="text-[11.5px]" style={{ color: 'var(--text-4)' }}>
+                  No {isReceived ? 'return' : 'loading'} challan written yet.
+                </span>
+              )}
+              <button className="btn-ghost !py-1 !text-[11.5px]"
+                style={dcList.length === 0 ? { color: 'var(--brand)' } : undefined}
+                onClick={openForm}>
+                <Plus size={12} /> New {isReceived ? 'received' : 'loaded'} DC
               </button>
-              <button className="btn-ghost !py-1 !text-[11px]"
-                onClick={() => { setNaming(false); setPlaceName('') }}>Cancel</button>
-            </span>
+            </>
           ) : (
-            <button className="btn-ghost !py-1 !text-[11.5px]"
-              style={places.length === 1 ? { color: 'var(--brand)' } : undefined}
-              onClick={() => setNaming(true)}>
-              <Plus size={12} /> {places.length === 1
-                ? (isReceived ? 'Add where it came back to' : 'Add a coater')
-                : 'Another one'}
-            </button>
+            <>
+              {places.map(p => (
+                <button key={p} onClick={() => setWhere(p)}
+                  className={cn('px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors',
+                    p === where ? 'text-white' : 'btn-ghost')}
+                  style={p === where ? { background: 'var(--brand)' } : undefined}>
+                  {p === 'All' ? 'All' : p}
+                </button>
+              ))}
+              {naming ? (
+                <span className="flex items-center gap-1.5">
+                  <input autoFocus className="input !py-1 !text-[11.5px] w-40"
+                    placeholder="Where it is lying"
+                    value={placeName}
+                    onChange={e => setPlaceName(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') startPlace()
+                      if (e.key === 'Escape') { setNaming(false); setPlaceName('') }
+                    }} />
+                  <button className="btn !py-1 !text-[11px]" disabled={!placeName.trim()} onClick={startPlace}>
+                    <Plus size={12} /> Start it
+                  </button>
+                  <button className="btn-ghost !py-1 !text-[11px]"
+                    onClick={() => { setNaming(false); setPlaceName('') }}>Cancel</button>
+                </span>
+              ) : (
+                <button className="btn-ghost !py-1 !text-[11.5px]"
+                  style={places.length === 1 ? { color: 'var(--brand)' } : undefined}
+                  onClick={() => setNaming(true)}>
+                  <Plus size={12} /> {places.length === 1 ? 'Add a place' : 'Another one'}
+                </button>
+              )}
+            </>
           )}
+
           <span className="flex items-center gap-2 ml-auto">
             {book.changes > 0 && (
               <button className="btn-ghost !py-1 !text-[11px]" onClick={book.restore}
@@ -402,15 +586,17 @@ export default function CoatBook() {
                 <Undo2 size={12} /> {book.changes} {book.changes === 1 ? 'change' : 'changes'} — undo all
               </button>
             )}
-            {/* ── Entering needs a godown, so pressing it picks one ─────
-                Theirs, on 02-12: "coating book — unable to enter." The
-                sheet opens on All, which is right for reading and cannot
-                take a line: a line stands somewhere. So Add a line was
-                greyed out with a note under it saying to pick a godown
-                first, and that is where they stopped. It picks the first
-                one itself now, and the tabs above change it. */}
+            {/* ── Entering needs something to enter on ──────────────────
+                Theirs, on 02-12: "coating book — unable to enter." A line
+                stands on a challan; with none written the button used to
+                be a dead end, so it opens the challan form instead. */}
             <button className="btn-ghost !py-1 !text-[11px]"
               onClick={() => {
+                if (onDcTab) {
+                  if (!activeDc) { openForm(); return }
+                  setEntering(e => !e)
+                  return
+                }
                 const real = places.filter(p => p !== 'All')
                 if (!entering && where === 'All' && real.length) setWhere(real[0])
                 if (!entering && !real.length) { setNaming(true); return }
@@ -420,18 +606,96 @@ export default function CoatBook() {
             </button>
           </span>
         </div>
+        )}
 
-        {entering && (
+        {/* ── A new challan ────────────────────────────────────────────
+            The number is typed off their own printed book; the coater and
+            the place are picked once and carried by every line under it. */}
+        {making && onDcTab && (
+          <div className="rounded-lg p-3.5 mb-3"
+            style={{ background: 'var(--bg-card2)', border: '1px solid var(--brand)' }}>
+            <p className="text-[11.5px] font-semibold mb-2.5" style={{ color: 'var(--text-1)' }}>
+              New {isReceived ? 'received' : 'loaded'} DC
+            </p>
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>
+                  DC number
+                </span>
+                <input autoFocus className="input !py-1 !text-xs mt-0.5" value={form.no}
+                  placeholder="as on your challan book"
+                  onChange={e => setForm(f => ({ ...f, no: e.target.value }))}
+                  onKeyDown={e => { if (e.key === 'Enter') startDc() }} />
+              </label>
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>
+                  Date
+                </span>
+                <input type="date" className="input !py-1 !text-xs mt-0.5" value={form.date}
+                  onChange={e => setForm(f => ({ ...f, date: e.target.value }))} />
+              </label>
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>
+                  Coater
+                </span>
+                <Select value={form.party} options={coaters} className="!py-1 !text-xs mt-0.5"
+                  onChange={v => setForm(f => ({ ...f, party: v }))} />
+              </label>
+              <label className="block">
+                <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>
+                  {isReceived ? 'Came back to' : 'Went out from'}
+                </span>
+                <Select value={form.place} options={isReceived ? toPlaces : fromPlaces}
+                  className="!py-1 !text-xs mt-0.5"
+                  onChange={v => setForm(f => ({ ...f, place: v }))} />
+              </label>
+              {isReceived && (
+                <label className="block col-span-2">
+                  <span className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>
+                    Against which load
+                  </span>
+                  {/* The loaded challans are picked by number and date, so
+                      the one on the paper in his hand is the one he picks. */}
+                  <select className="input w-full !py-1 !text-xs mt-0.5" value={form.against}
+                    onChange={e => setForm(f => ({ ...f, against: e.target.value }))}>
+                    <option value="">Not against one load</option>
+                    {dcs.loaded.map(d => (
+                      <option key={d.id} value={d.id}>DC {d.no} · {dmy(d.date)} · {d.party}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 mt-3">
+              <button className="btn !py-1 !text-[11px]" disabled={!form.no.trim()} onClick={startDc}>
+                <Plus size={12} /> Start this DC
+              </button>
+              <button className="btn-ghost !py-1 !text-[11px]" onClick={() => setMaking(false)}>Cancel</button>
+              <span className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+                {isReceived
+                  ? 'Naming the load it answers is what lets the balance close against that challan.'
+                  : 'Its first line opens straight away — the coater and the place are never asked again on a row.'}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {entering && tab !== 'balance' && (
           <p className="text-[11px] mb-2.5 flex items-start gap-1.5" style={{ color: 'var(--text-4)' }}>
             <Warehouse size={11} className="mt-0.5 shrink-0" />
-            {where === 'All'
-              ? (places.length === 1
-                ? `Nothing in this book yet. Name the ${isReceived ? 'godown it came back to' : 'coater it went to'} above and the first line opens under it.`
-                : 'Pick a godown above before adding a line — whatever is picked there is carried by every line you add, so it is never asked for again on the row.')
-              : `New lines go to ${where}. Change the tab above to put them somewhere else. Leave a weight blank where the row was put on the scale with the one above it.`}
+            {onDcTab
+              ? activeDc
+                ? `New lines go on ${isReceived ? 'received' : 'loaded'} DC ${activeDc.no} — ${expandCode(activeDc.party)}. Leave a weight blank where the row was put on the scale with the one above it.`
+                : 'Write the challan first and its lines open under it.'
+              : where === 'All'
+                ? (places.length === 1
+                  ? 'Nothing on this sheet yet. Name the place above and the first line opens under it.'
+                  : 'Pick a place above before adding a line — whatever is picked there is carried by every line you add, so it is never asked for again on the row.')
+                : `New lines go to ${where}. Change the tab above to put them somewhere else. Leave a weight blank where the row was put on the scale with the one above it.`}
           </p>
         )}
 
+        {tab !== 'balance' && (
         <div className="overflow-auto -mx-1 px-1" style={{ maxHeight: '30rem' }}>
           <table className="w-full">
             <thead>
@@ -540,7 +804,9 @@ export default function CoatBook() {
               })}
               {shown.length === 0 && (
                 <tr><td colSpan={entering ? 8 : 6}>
-                  <Empty msg={where === 'All' ? 'Nothing on this sheet' : `Nothing at ${where} yet`} />
+                  <Empty msg={onDcTab
+                    ? activeDc ? `Nothing on DC ${activeDc.no} yet` : 'No challan written yet'
+                    : where === 'All' ? 'Nothing on this sheet' : `Nothing at ${where} yet`} />
                 </td></tr>
               )}
             </tbody>
@@ -548,7 +814,9 @@ export default function CoatBook() {
               <tfoot>
                 <tr style={{ borderTop: '2px solid var(--border-2)' }}>
                   <td colSpan={entering ? 3 : 2} className="text-xs font-semibold" style={{ color: 'var(--text-1)' }}>
-                    Total — {where === 'All' ? 'all places' : where}
+                    Total — {onDcTab
+                      ? `DC ${activeDc?.no ?? ''}`
+                      : where === 'All' ? 'all places' : where}
                   </td>
                   <td className="num tabular-nums font-bold" style={{ color: 'var(--brand)' }}>{totals.nos}</td>
                   <td className="num tabular-nums font-bold" style={{ color: 'var(--brand)' }}>{totals.kg}</td>
@@ -558,19 +826,165 @@ export default function CoatBook() {
             )}
           </table>
         </div>
+        )}
 
-        {entering && (
+        {entering && tab !== 'balance' && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 mt-1"
             style={{ borderTop: '1px solid var(--border-2)' }}>
-            <button className="btn-outline" disabled={where === 'All'}
-              style={where === 'All' ? { opacity: .45, cursor: 'not-allowed' } : undefined}
-              onClick={() => book.add(newLine(sheetId, where, meta.date))}>
-              <Plus size={14} /> Add a line{where === 'All' ? '' : ` at ${where}`}
-            </button>
+            {onDcTab ? (
+              <button className="btn-outline" disabled={!activeDc}
+                style={!activeDc ? { opacity: .45, cursor: 'not-allowed' } : undefined}
+                onClick={() => activeDc
+                  && book.add(newLine(sheetId, placeFor(activeDc), activeDc.date, activeDc.id))}>
+                <Plus size={14} /> Add a line{activeDc ? ` on DC ${activeDc.no}` : ''}
+              </button>
+            ) : (
+              <button className="btn-outline" disabled={where === 'All'}
+                style={where === 'All' ? { opacity: .45, cursor: 'not-allowed' } : undefined}
+                onClick={() => book.add(newLine(sheetId, where, meta.date))}>
+                <Plus size={14} /> Add a line{where === 'All' ? '' : ` at ${where}`}
+              </button>
+            )}
             <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>
               A green dot is a line typed here; amber is one changed from what your sheet says. Nothing
               overwrites your workbook — undo all puts every figure back.
             </p>
+          </div>
+        )}
+
+        {/* ── Balance list ─────────────────────────────────────────────
+            Theirs, on 23-12. By coater first, because that is the figure
+            that is money; then challan by challan, because that is the
+            figure you argue with. */}
+        {tab === 'balance' && (
+          <div>
+            {byParty.length === 0 && <Empty msg="No challan written yet, so nothing is out" />}
+
+            {byParty.map(p => (
+              <div key={p.party} className="rounded-lg p-3.5 mb-3"
+                style={{
+                  background: 'var(--bg-card2)',
+                  border: `1px solid ${p.pendingNos ? 'var(--red)' : 'var(--green)'}`,
+                }}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+                  <p className="text-sm font-semibold flex items-center gap-2" style={{ color: 'var(--text-1)' }}>
+                    <Truck size={14} style={{ color: p.pendingNos ? 'var(--red)' : 'var(--green)' }} />
+                    {expandCode(p.party)}
+                    <span className="font-normal text-[11.5px]" style={{ color: 'var(--text-4)' }}>
+                      {p.party} · {p.loadedDcs} loaded · {p.receivedDcs} received
+                    </span>
+                  </p>
+                  <p className="text-sm font-bold tabular-nums"
+                    style={{ color: p.pendingNos ? 'var(--red)' : 'var(--green)' }}>
+                    {p.pendingNos ? `${p.pendingNos} nos still out` : 'Nothing out'}
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pb-3 mb-3"
+                  style={{ borderBottom: '1px solid var(--border-2)' }}>
+                  {[
+                    { k: 'Loaded out', v: `${p.sentNos} nos`, s: kgFmt(p.sentKg) },
+                    { k: 'Received back', v: `${p.backNos} nos`, s: kgFmt(p.backKg) },
+                    { k: 'Balance', v: `${p.pendingNos} nos`, s: p.extraNos ? `${p.extraNos} nos came back extra` : 'pieces still at the coater' },
+                    { k: 'Weight back', v: pct(p.kgPct), s: `${(p.backKg - p.sentKg).toFixed(2)} kg difference`, tone: p.kgPct },
+                  ].map(x => (
+                    <div key={x.k}>
+                      <p className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>{x.k}</p>
+                      <p className="text-base font-bold tabular-nums"
+                        style={{ color: x.tone !== undefined ? pctTone(x.tone) : 'var(--text-1)' }}>{x.v}</p>
+                      <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>{x.s}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {p.pending.length > 0 ? (
+                  <table className="w-full">
+                    <thead>
+                      <tr><th>Code</th><th>Product</th><th className="num">Out</th><th className="num">Back</th>
+                        <th className="num">Balance</th><th>Came back as</th></tr>
+                    </thead>
+                    <tbody>
+                      {p.pending.map(r => (
+                        <tr key={r.key}>
+                          <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{r.code}</td>
+                          <td className="text-xs max-w-[15rem] truncate" title={r.name}>{r.name}</td>
+                          <td className="num tabular-nums text-xs">{r.sentNos}</td>
+                          <td className="num tabular-nums text-xs">{r.recvNos || '—'}</td>
+                          <td className="num tabular-nums text-xs font-semibold" style={{ color: 'var(--red)' }}>
+                            {r.pendingNos}
+                          </td>
+                          <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>{r.colours.join(', ') || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="text-[11.5px]" style={{ color: 'var(--text-4)' }}>
+                    Everything loaded to {p.party} has come back.
+                  </p>
+                )}
+
+                {p.looseReturns > 0 && (
+                  <p className="text-[11px] mt-2.5" style={{ color: 'var(--text-4)' }}>
+                    {p.looseReturns} {p.looseReturns === 1 ? 'return challan names' : 'return challans name'} no
+                    load, so {p.looseReturns === 1 ? 'it counts' : 'they count'} against this coater but not
+                    against any one DC below.
+                  </p>
+                )}
+              </div>
+            ))}
+
+            {byDc.length > 0 && (
+              <div className="mt-4">
+                <p className="text-[11.5px] font-semibold mb-2 flex items-center gap-1.5"
+                  style={{ color: 'var(--text-1)' }}>
+                  <Calendar size={13} /> Challan by challan
+                </p>
+                <div className="overflow-auto -mx-1 px-1">
+                  <table className="w-full">
+                    <thead>
+                      <tr><th>Loaded DC</th><th>Date</th><th>Coater</th>
+                        <th className="num">Out nos</th><th className="num">Out kg</th>
+                        <th className="num">Back nos</th><th className="num">Back kg</th>
+                        <th className="num">Balance</th><th>Received on</th></tr>
+                    </thead>
+                    <tbody>
+                      {byDc.map(b => (
+                        <tr key={b.dc.id}>
+                          <td>
+                            <button className="text-xs font-semibold"
+                              style={{ color: 'var(--brand)' }}
+                              title="Open this challan"
+                              onClick={() => { setTab('loaded'); setPickedDc(b.dc.id) }}>
+                              {b.dc.no}
+                            </button>
+                          </td>
+                          <td className="text-xs tabular-nums" style={{ color: 'var(--text-4)' }}>{dmy(b.dc.date)}</td>
+                          <td className="text-xs">{b.dc.party}</td>
+                          <td className="num tabular-nums text-xs">{b.sentNos || '—'}</td>
+                          <td className="num tabular-nums text-xs">{b.sentKg || '—'}</td>
+                          <td className="num tabular-nums text-xs">{b.backNos || '—'}</td>
+                          <td className="num tabular-nums text-xs">{b.backKg || '—'}</td>
+                          <td className="num tabular-nums text-xs font-semibold"
+                            style={{ color: b.pendingNos ? 'var(--red)' : 'var(--green)' }}>
+                            {b.sentNos === 0 ? '—' : b.pendingNos || 'closed'}
+                          </td>
+                          <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+                            {b.returns.length
+                              ? b.returns.map(r => `${r.no} · ${dmy(r.date)}`).join(', ')
+                              : 'nothing back yet'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[11px] mt-2.5" style={{ color: 'var(--text-4)' }}>
+                  A balance of <b>closed</b> means everything on that challan has come back. Weight comes back
+                  heavier than it went out — that is the powder sitting on it.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </div>

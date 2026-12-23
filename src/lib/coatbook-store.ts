@@ -25,6 +25,7 @@ import { useMemo } from 'react'
 import { useCrud } from './store'
 import { OPENING, LOADED, RECEIVED, isHardware, isRubber, type CoatLine } from '@/data/coatbook'
 import { productById, masterIdOf, baseCode } from '@/data/productmaster'
+import { PAPER_LOADED, PAPER_RECEIVED } from './coatdc'
 
 export type SheetId = 'opening' | 'loaded' | 'received'
 
@@ -37,6 +38,8 @@ export const SHEET_META: { id: SheetId; label: string; date: string; places: 'ro
 export interface BookLine extends CoatLine {
   id: string
   sheet: SheetId
+  /** the challan this line travelled on — see src/lib/coatdc.ts */
+  dc: string
   /** the godown it was put in, or the route it travelled — set once, above */
   place: string
   /** the master product, where the line has been pointed at one */
@@ -96,12 +99,18 @@ export function composeCode(productId: string, colour: string): string {
 
 /* ── Their paper, as the rows underneath ──────────────────────────────── */
 
+/* The challan a sheet of their paper stands on. The opening sheet stands on
+   none — it is what was lying, not what travelled. */
+export const paperDcOf = (sheet: SheetId) =>
+  sheet === 'loaded' ? PAPER_LOADED : sheet === 'received' ? PAPER_RECEIVED : ''
+
 const seedOf = (lines: CoatLine[], sheet: SheetId): BookLine[] => {
   const meta = SHEET_META.find(m => m.id === sheet)!
   return lines.map((l, i) => ({
     ...l,
     id: `${sheet}-${i}`,
     sheet,
+    dc: paperDcOf(sheet),
     place: l.at ?? l.route ?? '—',
     productId: masterIdOf(l) ?? '',
     colour: colourKeyOf(l),
@@ -119,10 +128,10 @@ const SEED: BookLine[] = [
 
 const idOf = (l: BookLine) => l.id
 
-export function newLine(sheet: SheetId, place: string, date: string): BookLine {
+export function newLine(sheet: SheetId, place: string, date: string, dc = ''): BookLine {
   return {
     id: `typed-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    sheet, place, date,
+    sheet, place, date, dc,
     code: null, name: '', nos: 0, kg: null,
     internal: null, unit: null,
     route: sheet === 'received' ? null : place,
@@ -136,9 +145,13 @@ export function useCoatBook() {
   const crud = useCrud<BookLine>('coatbook', SEED, idOf)
 
   /* Typed rows sit under the paper ones so a sheet still reads top to bottom
-     in the order it was written, with anything new at the foot of its block. */
+     in the order it was written, with anything new at the foot of its block.
+
+     A line typed before the book knew about challans has no DC on it. It
+     belongs to the sheet it was typed on, so it is read as standing on that
+     sheet's own challan rather than falling out of every list. */
   const lines = useMemo(
-    () => [...crud.rows].sort((a, b) => {
+    () => [...crud.rows].map(l => l.dc === undefined ? { ...l, dc: paperDcOf(l.sheet) } : l).sort((a, b) => {
       const ai = SEED.findIndex(s => s.id === a.id)
       const bi = SEED.findIndex(s => s.id === b.id)
       if (ai === -1 && bi === -1) return 0
@@ -150,11 +163,13 @@ export function useCoatBook() {
   )
 
   const of = (sheet: SheetId) => lines.filter(l => l.sheet === sheet)
+  const onDc = (dc: string) => lines.filter(l => l.dc === dc)
 
   return {
     ...crud,
     lines,
     of,
+    onDc,
     opening: useMemo(() => of('opening'), [lines]),
     loaded: useMemo(() => of('loaded'), [lines]),
     received: useMemo(() => of('received'), [lines]),
