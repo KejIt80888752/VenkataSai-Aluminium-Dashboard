@@ -29,7 +29,14 @@ const FIELDS: Field[] = [
   { key: 'total',    label: 'Bill total', type: 'number', required: true },
   { key: 'paid',     label: 'Paid so far', type: 'number' },
   { key: 'weightKg', label: 'Weight (kg)', type: 'number' },
-  { key: 'status',   label: 'Status', type: 'select', options: ['Paid', 'Partial', 'Unpaid', 'Overdue'] },
+  { key: 'status',   label: 'Status', type: 'select', options: ['Paid', 'Partial', 'Unpaid', 'Overdue', 'Cancelled'] },
+  /* ── Signing for the material ─────────────────────────────────────────
+     Theirs, on 25-12: "give an option to enter sign and date that I have
+     received authentication — thus confirming that I have received
+     material." A bill arriving and a lorry being unloaded are two events,
+     and the gap between them is where a short delivery hides. */
+  { key: 'receivedBy', label: 'Material received by', hint: 'Who signed for the goods against this bill' },
+  { key: 'receivedOn', label: 'Material received on', type: 'date' },
 ]
 
 const idOf = (p: Purchase) => p.no
@@ -62,9 +69,11 @@ export default function Purchases() {
 
   const exportCsv = () => csvDownload('vsa-purchase-register.csv', [
     ['Bill No', 'Date', 'Due Date', 'Supplier', 'GSTIN', 'Category', 'Logistics', 'LR No', 'Freight',
-     'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Balance', 'Status'],
+     'Taxable', 'CGST', 'SGST', 'IGST', 'Total', 'Paid', 'Balance', 'Status',
+     'Material received by', 'Material received on'],
     ...rows.map(p => [p.no, p.date, p.dueDate, p.supplier, p.gstin, p.category, p.logistics, p.lrNo, p.freight,
-                      p.taxable, p.cgst, p.sgst, p.igst, p.total, p.paid, p.total - p.paid, p.status]),
+                      p.taxable, p.cgst, p.sgst, p.igst, p.total, p.paid, p.total - p.paid, p.status,
+                      p.receivedBy ?? '', p.receivedOn ?? '']),
     [], ['Freight by carrier'], ['Logistics', 'Loads', 'Freight'],
     ...[...new Set(rows.map(r => r.logistics))].map(c => [
       c, rows.filter(r => r.logistics === c).length,
@@ -167,7 +176,7 @@ export default function Purchases() {
 
       <TableCard>
         <thead>
-          <tr><th>Bill No</th><th>Date</th><th>Supplier</th><th>Carried By</th><th>Category</th><th className="num">Taxable</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th><th /></tr>
+          <tr><th>Bill No</th><th>Date</th><th>Supplier</th><th>Carried By</th><th>Category</th><th className="num">Taxable</th><th className="num">Total</th><th className="num">Balance</th><th>Received</th><th>Status</th><th /></tr>
         </thead>
         <tbody>
           {paged.slice.map(p => (
@@ -186,6 +195,14 @@ export default function Purchases() {
               <td className="num tabular-nums font-semibold" style={{ color: 'var(--text-1)' }}>{inr(p.total)}</td>
               <td className={`num tabular-nums ${p.total - p.paid > 0 ? 'text-red-500 font-medium' : ''}`}>
                 {p.total - p.paid > 0 ? inr(p.total - p.paid) : '—'}
+              </td>
+              {/* Signed for, or not yet — theirs, on 25-12. */}
+              <td className="text-[11px] whitespace-nowrap">
+                {p.receivedBy?.trim()
+                  ? <span style={{ color: 'var(--green)' }}>
+                      {p.receivedBy.trim()}{p.receivedOn ? ` · ${fmtDate(p.receivedOn)}` : ''}
+                    </span>
+                  : <span style={{ color: 'var(--amber, #f59e0b)' }}>Not signed for</span>}
               </td>
               <td><Pill s={p.status} /></td>
               <td><RowActions label={p.no} onEdit={() => setEdit(p)} onDelete={() => crud.remove(p.no)} /></td>

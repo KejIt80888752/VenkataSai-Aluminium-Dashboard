@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react'
-import { Receipt, IndianRupee, Wallet, AlertTriangle, Eye, Printer } from 'lucide-react'
+import { Receipt, IndianRupee, Wallet, AlertTriangle, Eye, Printer, Pencil, Ban, Undo2 } from 'lucide-react'
 import { PageHead, Stat, SearchBox, Select, ExportBtn, TableCard, Pager, usePaged, Empty, Pill } from '@/components/ui'
 import InvoiceDoc from '@/components/InvoiceDoc'
 import { INVOICES, MONTHS, type Invoice } from '@/data/txns'
@@ -8,7 +8,7 @@ import { FY } from '@/data/company'
 import { Link } from 'react-router-dom'
 import { Mic } from 'lucide-react'
 import { useCrud } from '@/lib/store'
-import { RowActions, RecordModal, EditedDot, type Field, type Rec } from '@/components/crud'
+import { RecordModal, EditedDot, type Field, type Rec } from '@/components/crud'
 import DocBuilder from '@/components/DocBuilder'
 import { asInvoice } from '@/lib/docshapes'
 import { nextDocNo } from '@/lib/docnos'
@@ -162,7 +162,27 @@ export default function Billing() {
                   <button onClick={() => setDoc(i)} className="btn-ghost !px-1.5 !py-1" title="View and print">
                     <Eye size={13} /> <Printer size={13} />
                   </button>
-                  <RowActions label={i.no} onEdit={() => setEdit(i)} onDelete={() => crud.remove(i.no)} />
+                  <button onClick={() => setEdit(i)} className="btn-ghost !px-1.5 !py-1" title="Edit this bill">
+                    <Pencil size={13} />
+                  </button>
+                  {/* ── A bill is never deleted ──────────────────────────
+                      Theirs, on 25-12: "everything is bills — not to be
+                      expired or deleted." A GST invoice number that has
+                      been issued has to go on existing whatever happens to
+                      the job, so the row is marked and never removed. */}
+                  {i.status === 'Cancelled' ? (
+                    <button className="btn-ghost !px-1.5 !py-1" style={{ color: 'var(--green)' }}
+                      title="Put this bill back in play"
+                      onClick={() => crud.update(i.no, { status: 'Unpaid' } as Partial<Invoice>)}>
+                      <Undo2 size={13} />
+                    </button>
+                  ) : (
+                    <button className="btn-ghost !px-1.5 !py-1" style={{ color: 'var(--red)' }}
+                      title="Cancel this bill — it stays on the register under its own number"
+                      onClick={() => crud.update(i.no, { status: 'Cancelled' } as Partial<Invoice>)}>
+                      <Ban size={13} />
+                    </button>
+                  )}
                 </span>
               </td>
             </tr>
@@ -175,8 +195,7 @@ export default function Billing() {
       <RecordModal open={!!edit} title={`Edit ${edit?.no ?? ''}`} fields={FIELDS}
         initial={edit as Rec | null}
         onSave={rec => { if (edit) crud.update(edit.no, { ...rec, received: Number(rec.received) || 0 } as Partial<Invoice>); setEdit(null) }}
-        onClose={() => setEdit(null)}
-        onDelete={() => { if (edit) crud.remove(edit.no); setEdit(null) }} />
+        onClose={() => setEdit(null)} />
 
       {doc && <InvoiceDoc inv={doc} onClose={() => setDoc(null)} />}
     </div>

@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FileText, Trophy, Percent, IndianRupee, Plus, FileCheck2, History, Printer } from 'lucide-react'
+import { FileText, Trophy, Percent, IndianRupee, Plus, FileCheck2, History, Printer, Pencil, Ban, Undo2 } from 'lucide-react'
 import {
   PageHead, Stat, SearchBox, Select, ExportBtn, TableCard, Pager, usePaged, Empty, Pill, Modal,
 } from '@/components/ui'
@@ -8,7 +8,7 @@ import { QUOTATIONS, INVOICES, type Quotation, type Invoice } from '@/data/txns'
 import { inr, inr2, fmtDate, csvDownload } from '@/lib/utils'
 import { COMPANY, FY } from '@/data/company'
 import { useCrud } from '@/lib/store'
-import { RowActions, EditedDot } from '@/components/crud'
+import { EditedDot } from '@/components/crud'
 import DocBuilder, { WHOLE_SLAB, type BuiltDoc, type BuiltLine } from '@/components/DocBuilder'
 import QuoteDoc from '@/components/QuoteDoc'
 import InvoiceDoc from '@/components/InvoiceDoc'
@@ -202,6 +202,8 @@ export default function Quotations({ kind: fixedKind }: { kind?: Kind } = {}) {
   const [building, setBuilding] = useState<
     { no: string; from: Partial<BuiltDoc> | null; replacing?: string | null } | null>(null)
   const [printing, setPrinting] = useState<DocRow | null>(null)
+  /** the document being cancelled, while the question is on screen */
+  const [cancelling, setCancelling] = useState<DocRow | null>(null)
   /** set while a document is being carried forward into a different register */
   const [carryTo, setCarryTo] = useState<Kind | null>(null)
   /** the document this one is being made out of, for the figures beside it */
@@ -305,8 +307,25 @@ export default function Quotations({ kind: fixedKind }: { kind?: Kind } = {}) {
     })
   }
 
-  /** Taking a document off the register it actually lives in. */
-  const removeDoc = (no: string) => (isInvoiceKind ? invs : crud).remove(no)
+  /* ── Nothing is deleted off a book ────────────────────────────────────
+     Theirs, on 25-12: "everything is bills — not to be expired or deleted",
+     after an estimate went missing and had to be written again.
+
+     A number once issued is a number that was issued. Taking the row away
+     leaves a hole in the series that nobody can account for afterwards, and
+     the figure it carried is gone with it. A job that falls through is said
+     instead: the document stays in its series, under its own number, marked
+     Cancelled, and can still be opened, printed and carried forward. */
+  const cancelDoc = (x: DocRow) => {
+    if (isInvoiceKind) invs.update(x.no, { status: 'Cancelled' } as Partial<Invoice>)
+    else crud.update(x.no, { status: 'Cancelled' } as Partial<Quotation>)
+    setSel(null)
+  }
+
+  const reopenDoc = (x: DocRow) => {
+    if (isInvoiceKind) invs.update(x.no, { status: 'Unpaid' } as Partial<Invoice>)
+    else crud.update(x.no, { status: 'Sent' } as Partial<Quotation>)
+  }
 
   /* Carrying a document forward. An estimate goes straight to a tax invoice —
      theirs: "in estimate, carry forward to tax invoice only to be given,
@@ -468,11 +487,21 @@ export default function Quotations({ kind: fixedKind }: { kind?: Kind } = {}) {
                         title={`Carry this forward into a ${NEXT_STEP[kind]!.toLowerCase()}`}
                         onClick={() => carryForward(x)}><FileCheck2 size={13} /></button>
                     )}
-                    {/* Deleting read from whichever offer register happened to
-                        be current, so a bill deleted here stayed on the screen.
-                        It goes from the register it lives in. */}
-                    <RowActions label={x.no} onEdit={() => startRevision(x)}
-                      onDelete={() => removeDoc(x.no)} />
+                    <button className="btn-ghost !px-1.5 !py-1" title={`Edit this ${noun}`}
+                      onClick={() => startRevision(x)}><Pencil size={13} /></button>
+                    {/* ── Cancel, never delete ────────────────────────────
+                        Theirs, on 25-12. The row stays in its series under
+                        its own number; only what it says about itself
+                        changes. */}
+                    {x.status === 'Cancelled' ? (
+                      <button className="btn-ghost !px-1.5 !py-1" style={{ color: 'var(--green)' }}
+                        title={`Put this ${noun} back in play`}
+                        onClick={() => reopenDoc(x)}><Undo2 size={13} /></button>
+                    ) : (
+                      <button className="btn-ghost !px-1.5 !py-1" style={{ color: 'var(--red)' }}
+                        title={`Cancel this ${noun} — it stays on the register under its own number`}
+                        onClick={() => setCancelling(x)}><Ban size={13} /></button>
+                    )}
                   </span>
                 </td>
               </tr>
@@ -621,6 +650,30 @@ export default function Quotations({ kind: fixedKind }: { kind?: Kind } = {}) {
             </p>
           </div>
         )}
+      </Modal>
+
+      {/* ── Cancelling, in place of deleting ───────────────────────────
+          Theirs, on 25-12: "not to be expired or deleted." The question is
+          still asked, because cancelling a bill is not nothing — but what
+          it does is mark the document, never remove it. */}
+      <Modal open={!!cancelling} onClose={() => setCancelling(null)}
+        title={`Cancel ${noun} ${cancelling?.no ?? ''}?`}>
+        <div className="space-y-4">
+          <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+            It stays on the register under its own number, with everything on it, and shows as
+            <b> Cancelled</b>. Nothing is removed and the series keeps no hole.
+          </p>
+          <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+            You can put it back in play at any time from the same row.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button className="btn-outline" onClick={() => setCancelling(null)}>Leave it as it is</button>
+            <button className="btn" style={{ background: 'var(--red)' }}
+              onClick={() => { if (cancelling) cancelDoc(cancelling); setCancelling(null) }}>
+              <Ban size={14} /> Mark cancelled
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   )

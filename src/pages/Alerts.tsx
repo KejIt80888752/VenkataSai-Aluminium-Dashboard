@@ -4,6 +4,13 @@ import {
   Send, MessageSquare, Mail, CheckCircle2, IndianRupee, Clock,
 } from 'lucide-react'
 import { PageHead, Stat, TableCard, ExportBtn, Modal, Empty } from '@/components/ui'
+import { usePlaceAlerts, PLACES } from '@/data/placestock'
+import { expandCode } from '@/data/partycodes'
+import { ArrowLeftRight, Warehouse } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { useCoatBook } from '@/lib/coatbook-store'
+import { useCoatDcs } from '@/lib/coatdc'
+import { balanceByParty } from '@/lib/coatbalance'
 import { belowMinimum, below15Days, fastMoving, PCU_OUTSTANDING, PURCHASE_ORDERS } from '@/data/positions'
 import { INVOICES } from '@/data/txns'
 import { CLIENTS } from '@/data/parties'
@@ -19,8 +26,19 @@ const TABS = ['Stock Alerts', 'Payment Reminders', 'Calendar'] as const
 export default function Alerts() {
   const [tab, setTab] = useState<typeof TABS[number]>('Stock Alerts')
 
+  /* The headline figures come off the live books, not the old demo data —
+     the coating balance off the coating book, the shortages off the
+     place-wise minimums. */
+  const book = useCoatBook()
+  const dcs = useCoatDcs()
+  const atCoaters = useMemo(() => balanceByParty(dcs.all, book.lines), [dcs.all, book.lines])
+  const outNos = atCoaters.reduce((s, p) => s + p.pendingNos, 0)
+  const outKg = +atCoaters.reduce((s, p) => s + p.pendingKg, 0).toFixed(2)
+  const { byPlace, inTotal } = usePlaceAlerts()
+
   const overdueBills = INVOICES.filter(i => i.status === 'Overdue')
-  const stockAlertCount = belowMinimum.length + below15Days.length + PURCHASE_ORDERS.filter(p => p.status === 'Overdue').length
+  const stockAlertCount = byPlace.length + inTotal.length + below15Days.length
+    + PURCHASE_ORDERS.filter(p => p.status === 'Overdue').length
 
   return (
     <div>
@@ -28,7 +46,7 @@ export default function Alerts() {
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-5">
         <Stat label="Stock Alerts"     value={String(stockAlertCount)} icon={PackageX} tone={stockAlertCount ? 'red' : 'green'} sub="Reorder, cover and PO issues" />
-        <Stat label="At Coaters"       value={`${PCU_OUTSTANDING.reduce((s, p) => s + p.nos, 0).toLocaleString('en-IN')} nos`} icon={SprayCan} tone="amber" sub={`${PCU_OUTSTANDING.reduce((s, p) => s + p.kg, 0).toLocaleString('en-IN')} kg lying out`} />
+        <Stat label="At Coaters"       value={`${outNos.toLocaleString('en-IN')} nos`} icon={SprayCan} tone={outNos ? 'amber' : 'green'} sub={`${outKg.toLocaleString('en-IN')} kg lying out, uncoated`} />
         <Stat label="Overdue Customers" value={String(new Set(overdueBills.map(i => i.clientId)).size)} icon={Clock} tone="red" sub={`${overdueBills.length} bills past due date`} />
         <Stat label="Amount Overdue"   value={inr(overdueBills.reduce((s, i) => s + (i.total - i.received), 0))} icon={IndianRupee} tone="violet" sub="To be recovered" />
       </div>
@@ -43,6 +61,171 @@ export default function Alerts() {
 
       {tab === 'Stock Alerts' ? <StockAlerts /> : tab === 'Payment Reminders' ? <PaymentReminders /> : <Calendar />}
     </div>
+  )
+}
+
+/* ── What is lying at the coater ───────────────────────────────────────────
+   The same complaint they made about Coating Recon applies here: this panel
+   was reading PCU1 and PCU2 out of the old demo data — two coaters at a unit
+   in Peenya they have never sent anything to — so it went to zeros when the
+   demo figures were cleared and stayed there. It reads the coating book now,
+   challan by challan, which is where the real answer lives.              */
+function AtCoaters() {
+  const book = useCoatBook()
+  const dcs = useCoatDcs()
+  const byParty = useMemo(() => balanceByParty(dcs.all, book.lines), [dcs.all, book.lines])
+  const open = byParty.filter(p => p.pendingNos > 0)
+
+  return (
+    <Panel icon={SprayCan} tone="violet" title="Material Lying at Coaters"
+      count={byParty.reduce((s, p) => s + p.pendingNos, 0)}
+      note="Sent for powder coating and not fully returned — read off the coating book">
+      {byParty.length === 0 ? (
+        <Empty msg="No coating challan written yet, so nothing is out" />
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-3">
+          {byParty.map(p => (
+            <Link key={p.party} to="/coating-recon"
+              className={cn('rounded-lg p-4 block transition-colors', p.pendingNos > 0 && 'ring-1 ring-red-400')}
+              style={{ background: 'var(--bg-card2)', border: '1px solid var(--border-2)' }}>
+              <div className="flex items-center justify-between mb-2">
+                <span className="badge-brand">{p.party}</span>
+                {p.pendingNos > 0 && <span className="badge-red">{p.pendingNos} nos out</span>}
+              </div>
+              <p className="text-xl font-bold tabular-nums" style={{ color: 'var(--text-1)' }}>
+                {p.pendingNos.toLocaleString('en-IN')}{' '}
+                <span className="text-xs font-medium" style={{ color: 'var(--text-4)' }}>nos still out</span>
+              </p>
+              <p className="text-sm font-medium tabular-nums" style={{ color: 'var(--text-2)' }}>
+                {p.pendingKg.toLocaleString('en-IN')} kg uncoated, as despatched
+              </p>
+              <p className="text-[11px] mt-2" style={{ color: 'var(--text-4)' }}>
+                {expandCode(p.party)} · {p.loadedDcs} loaded, {p.receivedDcs} received ·{' '}
+                {p.pending.length} {p.pending.length === 1 ? 'product' : 'products'} short
+              </p>
+            </Link>
+          ))}
+        </div>
+      )}
+      {open.length === 0 && byParty.length > 0 && (
+        <p className="text-[11px] mt-2.5" style={{ color: 'var(--green)' }}>
+          Everything sent to a coater has come back.
+        </p>
+      )}
+    </Panel>
+  )
+}
+
+/* ── Below minimum, place by place ─────────────────────────────────────────
+   Theirs, on 25-12: "below minimum stock should be available for all Shop,
+   Shop 2, Godown, 4F — place wise and total also. To ensure shifting between
+   godown and shop."
+
+   The last sentence is what makes this different from a reorder list. A
+   product short at the counter while a godown holds a surplus is not a
+   shortage; it is a trolley. So every shortfall names where the pieces can
+   come from, and the total is given separately — because a product short
+   everywhere is the one that actually has to be bought.                   */
+function BelowMinimum() {
+  const [place, setPlace] = useState<string>('Total')
+  const { rows, byPlace, inTotal, summaries } = usePlaceAlerts()
+
+  const shown = place === 'Total' ? [] : byPlace.filter(r => r.place === place)
+  const count = place === 'Total' ? inTotal.length : shown.length
+
+  return (
+    <Panel icon={PackageX} tone="red" title="Below Minimum Stock" count={count}
+      note={place === 'Total'
+        ? 'Short across the whole business — these are the ones to buy'
+        : `Short at ${expandCode(place)} — these may only need shifting`}>
+
+      <div className="flex flex-wrap gap-1.5 mb-2.5">
+        {['Total', ...PLACES].map(p => {
+          const s = summaries.find(x => x.place === p)
+          const n = p === 'Total' ? inTotal.length : (s?.short ?? 0)
+          return (
+            <button key={p} onClick={() => setPlace(p)}
+              className={cn('px-2.5 py-1 rounded-lg text-[11.5px] font-medium transition-colors',
+                p === place ? 'text-white' : 'btn-ghost')}
+              style={p === place ? { background: 'var(--brand)' } : undefined}>
+              {p === 'Total' ? 'Total' : p}
+              {n > 0 && (
+                <span className="ml-1.5 tabular-nums"
+                  style={{ color: p === place ? 'rgba(255,255,255,.75)' : 'var(--red)' }}>{n}</span>
+              )}
+            </button>
+          )
+        })}
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="rounded-lg p-4 text-center"
+          style={{ background: 'var(--bg-card2)', border: '1px dashed var(--border-2)' }}>
+          <Warehouse size={18} className="mx-auto mb-1.5" style={{ color: 'var(--text-4)' }} />
+          <p className="text-[12px]" style={{ color: 'var(--text-2)' }}>
+            No minimum has been set for any place yet.
+          </p>
+          <p className="text-[11px] mt-1" style={{ color: 'var(--text-4)' }}>
+            Set what ought to be lying at each of Shop 1, Shop 2, Basement and 4F on the{' '}
+            <Link to="/locations" className="font-medium" style={{ color: 'var(--brand)' }}>
+              Location Stock
+            </Link>{' '}
+            page, and this fills itself.
+          </p>
+        </div>
+      ) : place === 'Total' ? (
+        <TableCard maxH="17rem">
+          <thead><tr><th>Item</th><th className="num">On Hand</th><th className="num">Minimum</th>
+            <th className="num">Short By</th><th>Lying at</th></tr></thead>
+          <tbody>
+            {inTotal.map(t => (
+              <tr key={t.code}>
+                <td><p className="text-sm font-medium" style={{ color: 'var(--text-1)' }}>{t.name}</p>
+                  <p className="font-mono text-[10px]" style={{ color: 'var(--text-4)' }}>{t.code}</p></td>
+                <td className="num tabular-nums font-semibold text-red-500">{t.totalOnHand}</td>
+                <td className="num tabular-nums text-xs">{t.totalMin}</td>
+                <td className="num tabular-nums font-medium text-amber-600">{t.shortBy}</td>
+                <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+                  {t.at.filter(a => a.onHand > 0).map(a => `${a.place} ${a.onHand}`).join(' · ') || 'nowhere'}
+                </td>
+              </tr>
+            ))}
+            {inTotal.length === 0 && (
+              <tr><td colSpan={5}><Empty msg="Nothing is short across the business" /></td></tr>
+            )}
+          </tbody>
+        </TableCard>
+      ) : (
+        <TableCard maxH="17rem">
+          <thead><tr><th>Item</th><th className="num">Here</th><th className="num">Minimum</th>
+            <th className="num">Short By</th><th>Shift it from</th></tr></thead>
+          <tbody>
+            {shown.map(r => (
+              <tr key={`${r.code}@${r.place}`}>
+                <td><p className="text-sm font-medium" style={{ color: 'var(--text-1)' }}>{r.name}</p>
+                  <p className="font-mono text-[10px]" style={{ color: 'var(--text-4)' }}>{r.code}</p></td>
+                <td className="num tabular-nums font-semibold text-red-500">{r.onHand}</td>
+                <td className="num tabular-nums text-xs">{r.minStock}</td>
+                <td className="num tabular-nums font-medium text-amber-600">{r.shortBy}</td>
+                <td className="text-[11px]">
+                  {r.spareAt.length === 0 ? (
+                    <span style={{ color: 'var(--red)' }}>Nowhere — this one has to be bought</span>
+                  ) : (
+                    <span className="flex items-center gap-1" style={{ color: 'var(--green)' }}>
+                      <ArrowLeftRight size={11} className="shrink-0" />
+                      {r.spareAt.map(x => `${x.place} (${x.spare} spare)`).join(', ')}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            ))}
+            {shown.length === 0 && (
+              <tr><td colSpan={5}><Empty msg={`Nothing is below its minimum at ${place}`} /></td></tr>
+            )}
+          </tbody>
+        </TableCard>
+      )}
+    </Panel>
   )
 }
 
@@ -68,24 +251,7 @@ function StockAlerts() {
       <div className="flex justify-end mb-3"><ExportBtn onClick={exportCsv} label="Export all alerts" /></div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Panel icon={PackageX} tone="red" title="Below Minimum Stock" count={belowMinimum.length}
-          note="On hand has fallen to or below the reorder level">
-          <TableCard maxH="17rem">
-            <thead><tr><th>Item</th><th className="num">On Hand</th><th className="num">Minimum</th><th className="num">Short By</th></tr></thead>
-            <tbody>
-              {belowMinimum.map(l => (
-                <tr key={l.code}>
-                  <td><p className="text-sm font-medium" style={{ color: 'var(--text-1)' }}>{l.name}</p>
-                    <p className="font-mono text-[10px]" style={{ color: 'var(--text-4)' }}>{l.code}</p></td>
-                  <td className="num tabular-nums font-semibold text-red-500">{l.atStores}</td>
-                  <td className="num tabular-nums text-xs">{l.minStock}</td>
-                  <td className="num tabular-nums font-medium text-amber-600">{Math.max(0, l.minStock - l.atStores)}</td>
-                </tr>
-              ))}
-              {belowMinimum.length === 0 && <tr><td colSpan={4}><Empty msg="Everything above reorder level" /></td></tr>}
-            </tbody>
-          </TableCard>
-        </Panel>
+        <BelowMinimum />
 
         <Panel icon={TrendingDown} tone="amber" title="Below 15 Days Consumption" count={below15Days.length}
           note="Stock will not last a fortnight at the current sales rate">
@@ -107,25 +273,7 @@ function StockAlerts() {
           </TableCard>
         </Panel>
 
-        <Panel icon={SprayCan} tone="violet" title="Material Lying at Coaters" count={PCU_OUTSTANDING.reduce((s, p) => s + p.jobs, 0)}
-          note="Sent for powder coating and not fully returned">
-          <div className="grid sm:grid-cols-2 gap-3">
-            {PCU_OUTSTANDING.map(p => (
-              <div key={p.pcu} className={cn('rounded-lg p-4', p.overdue > 0 && 'ring-1 ring-red-400')}
-                style={{ background: 'var(--bg-card2)', border: '1px solid var(--border-2)' }}>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="badge-brand">{p.pcu}</span>
-                  {p.overdue > 0 && <span className="badge-red">{p.overdue} overdue</span>}
-                </div>
-                <p className="text-xl font-bold tabular-nums" style={{ color: 'var(--text-1)' }}>{p.nos.toLocaleString('en-IN')} <span className="text-xs font-medium" style={{ color: 'var(--text-4)' }}>nos</span></p>
-                <p className="text-sm font-medium tabular-nums" style={{ color: 'var(--text-2)' }}>{p.kg.toLocaleString('en-IN')} kg</p>
-                <p className="text-[11px] mt-2" style={{ color: 'var(--text-4)' }}>
-                  {p.jobs} open DCs · oldest {p.oldestDays} days · coating charge {inr(p.value)}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Panel>
+        <AtCoaters />
 
         <Panel icon={ClipboardList} tone="sky" title="Outstanding Purchase Orders" count={overduePos.length}
           note="Confirmed with the supplier but not yet delivered">

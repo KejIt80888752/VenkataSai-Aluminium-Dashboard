@@ -20,7 +20,106 @@
    would not.                                                               */
 
 import { LOADED, RECEIVED, isTbc, isHardware, isRubber, type CoatLine } from './coatbook'
-import { masterIdOf, baseName, baseCode, productById } from './productmaster'
+import { masterIdOf, baseName, baseCode, productById, feetOf, MASTER } from './productmaster'
+
+
+/* ── TBC is three sections, so it is counted as three ──────────────────────
+   Theirs, on 25-12-2026:
+
+     "TBC is not yet grouped. T = Door Top, B = Door Bottom, C = Door Center,
+      and also it's cut into 3'/4'/6'/8'. While calculating % increase also it
+      should take appropriately. Therefore all 3 codes should be mentioned."
+
+   Left as it stands a TBC line matches nothing. The three sections went to
+   the coater under their own codes -- 19539, 19529, 20042 -- and came back
+   clubbed under a name the master has never heard of, so the top, the bottom
+   and the centre all read as still at the coater while the TBC read as stock
+   that came back without going out. Both halves of that are wrong and they
+   cancel to a percentage that means nothing.
+
+   Expanded into its three parts it closes. A TBC line of one is one door's
+   worth: one top, one bottom, one centre.
+
+   The weight is split the way their own opening sheet weighs the parts --
+   2.30 kg a top, 3.76 a bottom, 2.25 a centre -- and not into equal thirds,
+   which would put a kilo and a half of the bottom onto the other two and
+   throw every percentage beside them.
+
+   The length is read off the line itself, so TBC 8' looks for the three
+   parts at 8' and only falls back to the codes their book carries where the
+   master does not hold that length.                                       */
+
+const TBC_PARTS_BY_NAME = [
+  { part: 'Door Top',    re: /^DOOR\s+TOP\b/i,            fallback: '19539' },
+  { part: 'Door Bottom', re: /^DOOR\s+BOTTOM\b/i,         fallback: '19529' },
+  { part: 'Door Centre', re: /^DOOR\s+(CENTER|CENTRE)\b/i, fallback: '20042' },
+]
+
+export interface TbcPart {
+  part: string
+  id: string
+  code: string
+  name: string
+  kgPerPiece: number | null
+}
+
+/** The three sections a TBC line of this length actually is. */
+export function tbcPartsAt(lengthFt: number): TbcPart[] {
+  return TBC_PARTS_BY_NAME.map(({ part, re, fallback }) => {
+    const hits = MASTER.filter(m => re.test(m.name))
+    /* The part at this very length, else the part at any length -- a door
+       centre is written with no length on their sheet at all. */
+    const m = hits.find(h => h.lengthFt === lengthFt)
+      ?? hits.find(h => h.lengthFt === 0)
+      ?? hits.find(h => h.code === fallback)
+      ?? hits[0]
+    return {
+      part,
+      id: m?.id ?? fallback,
+      code: m?.code ?? fallback,
+      name: m?.name ?? part,
+      kgPerPiece: m?.kgPerPiece ?? null,
+    }
+  })
+}
+
+/**
+ * Every TBC line read as the three lines it stands for.
+ *
+ * Anything that is not TBC is handed back untouched, so this can be put in
+ * front of the reconciliation without changing what it does to the rest of
+ * the book.
+ */
+export function splitTbcLine(l: CoatLine): CoatLine[] {
+  const parts = tbcPartsAt(feetOf(l.name))
+  /* Their own weights decide the split; where the master does not carry one
+     the parts share the figure equally, which is the only other division the
+     paper supports. */
+  const known = parts.map(p => p.kgPerPiece ?? 0)
+  const totalStd = known.reduce((a, b) => a + b, 0)
+  const share = (i: number) => totalStd > 0 ? known[i] / totalStd : 1 / parts.length
+  /* The shade stays in front of the name, the way they write it. */
+  const shade = (l.name.match(/^(W\/O|IVORY|WHITE|BLACK|CB|PGG)\b/i)?.[1] ?? '').toUpperCase()
+
+  return parts.map((p, i) => ({
+    ...l,
+    code: p.code,
+    name: `${shade} ${p.name}`.trim(),
+    nos: l.nos,
+    kg: l.kg === null ? null : +(l.kg * share(i)).toFixed(3),
+  }))
+}
+
+/**
+ * Every TBC line read as the three lines it stands for.
+ *
+ * Anything that is not TBC is handed back untouched, so this can be put in
+ * front of anything that reads the book without changing what it sees of the
+ * rest of it.
+ */
+export function expandTbc(lines: CoatLine[]): CoatLine[] {
+  return lines.flatMap(l => isTbc(l) ? splitTbcLine(l) : [l])
+}
 
 export interface ReconRow {
   key: string
@@ -32,6 +131,13 @@ export interface ReconRow {
   recvKg: number
   /** still at the coater — pieces out that have not come back */
   pendingNos: number
+  /* ── What the balance weighs ───────────────────────────────────────────
+     Theirs, on 25-12: "weight also required for balance material." The
+     balance cannot be weight out less weight back: material comes back
+     heavier than it went, so that subtraction reads as a shortage even on a
+     load that has closed. It is the pieces still out at the weight they went
+     out at -- uncoated, which is what is actually standing in the yard. */
+  pendingKg: number
   /** came back beyond what went out, which usually means older stock with it */
   extraNos: number
   /** weight back against weight out, as a percentage; null where nothing went */
@@ -94,16 +200,41 @@ function apportion(lines: CoatLine[]): Map<CoatLine, { kg: number; shared: boole
 const keyOf = (l: CoatLine) =>
   masterIdOf(l) ?? `${baseCode(l.code) || 'NC'}|${baseName(l.name).toUpperCase()}`
 
-function tally(lines: CoatLine[]) {
+/* ── The book as the reconciliation has to read it ────────────────────────
+   Two corrections to their paper, in this order and not the other way about.
+
+   First every shared weighment is given back to the rows it covers, because
+   the figure written against the first of three colours covers all three.
+   Then every TBC line is read as its three sections. That order matters: the
+   19.1 kg on the PGG TBC row covers the CB TBC row underneath it as well, so
+   it has to be shared out while the two rows are still TBC rows. Split into
+   six part-rows first and the blank one would attach itself to whatever
+   happened to sit above it.                                               */
+interface Prepared { lines: CoatLine[]; shared: Set<CoatLine> }
+
+function prepare(lines: CoatLine[]): Prepared {
   const share = apportion(lines)
-  const m = new Map<string, Side>()
+  const out: CoatLine[] = []
+  const shared = new Set<CoatLine>()
   for (const l of lines) {
+    const a = share.get(l) ?? { kg: 0, shared: false }
+    const resolved: CoatLine = { ...l, kg: a.kg }
+    for (const piece of isTbc(l) ? splitTbcLine(resolved) : [resolved]) {
+      out.push(piece)
+      if (a.shared) shared.add(piece)
+    }
+  }
+  return { lines: out, shared }
+}
+
+function tally(p: Prepared) {
+  const m = new Map<string, Side>()
+  for (const l of p.lines) {
     const k = keyOf(l)
     const s = m.get(k) ?? { nos: 0, kg: 0, colours: new Set<string>(), shared: false }
-    const a = share.get(l)
     s.nos += l.nos
-    s.kg = +(s.kg + (a?.kg ?? 0)).toFixed(2)
-    if (a?.shared) s.shared = true
+    s.kg = +(s.kg + (l.kg ?? 0)).toFixed(2)
+    if (p.shared.has(l)) s.shared = true
     m.set(k, s)
   }
   return m
@@ -121,18 +252,20 @@ export function reconcile(
   loadedLines: CoatLine[] = LOADED,
   receivedLines: CoatLine[] = RECEIVED,
 ): ReconRow[] {
-  const out = tally(loadedLines)
-  const back = tally(receivedLines)
+  const sent = prepare(loadedLines)
+  const came = prepare(receivedLines)
+  const out = tally(sent)
+  const back = tally(came)
 
   /* The colours a thing came back in are read off the received sheet. */
-  for (const l of receivedLines) {
+  for (const l of came.lines) {
     const p = productById(masterIdOf(l) ?? '')
     const s = back.get(keyOf(l))
     if (s && p) for (const c of p.colours) if (c !== 'Uncoated') s.colours.add(c)
   }
 
   const names = new Map<string, { code: string; name: string }>()
-  for (const l of [...loadedLines, ...receivedLines]) {
+  for (const l of [...sent.lines, ...came.lines]) {
     const k = keyOf(l)
     if (names.has(k)) continue
     const p = productById(masterIdOf(l) ?? '')
@@ -149,6 +282,9 @@ export function reconcile(
         sentNos: o.nos, sentKg: o.kg,
         recvNos: b.nos, recvKg: b.kg,
         pendingNos: Math.max(0, o.nos - b.nos),
+        pendingKg: o.nos > 0
+          ? +((o.kg / o.nos) * Math.max(0, o.nos - b.nos)).toFixed(2)
+          : 0,
         extraNos: Math.max(0, b.nos - o.nos),
         kgPct: o.kg > 0 ? +(((b.kg - o.kg) / o.kg) * 100).toFixed(1) : null,
         colours: [...b.colours].sort(),

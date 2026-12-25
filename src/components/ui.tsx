@@ -151,7 +151,7 @@ const PILL: Record<string, string> = {
   Paid: 'badge-green', Won: 'badge-green', Converted: 'badge-green', Active: 'badge-green', Inward: 'badge-green',
   Partial: 'badge-yellow', 'Under Negotiation': 'badge-yellow', Quoted: 'badge-yellow', 'On Hold': 'badge-yellow', Adjustment: 'badge-yellow',
   Overdue: 'badge-red', Lost: 'badge-red', Dropped: 'badge-red', Outward: 'badge-red',
-  Unpaid: 'badge-gray', Expired: 'badge-gray', Dormant: 'badge-gray',
+  Unpaid: 'badge-gray', Expired: 'badge-gray', Cancelled: 'badge-gray', Dormant: 'badge-gray',
   Sent: 'badge-blue', Contacted: 'badge-blue', Return: 'badge-blue',
   New: 'badge-purple',
 }

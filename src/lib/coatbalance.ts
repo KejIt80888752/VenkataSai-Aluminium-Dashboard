@@ -21,6 +21,9 @@ export interface Balance {
   sentNos: number; sentKg: number
   backNos: number; backKg: number
   pendingNos: number
+  /** what those pieces weighed going out, uncoated — their "weight also
+      required for balance material", on 25-12 */
+  pendingKg: number
   extraNos: number
   kgPct: number | null
   rows: ReconRow[]
@@ -35,6 +38,7 @@ function weigh(sent: BookLine[], back: BookLine[]): Balance {
     sentNos: t.sentNos, sentKg: t.sentKg,
     backNos: t.recvNos, backKg: t.recvKg,
     pendingNos: t.pendingNos,
+    pendingKg: +rows.reduce((s, r) => s + r.pendingKg, 0).toFixed(2),
     extraNos: rows.reduce((s, r) => s + r.extraNos, 0),
     kgPct: t.kgPct,
     rows,

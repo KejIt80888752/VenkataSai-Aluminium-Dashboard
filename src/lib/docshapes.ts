@@ -340,9 +340,20 @@ export const builtFrom = (r: DocRow) => ({
   paidNow: r.received,
 })
 
+/* ── Nothing lapses, and nothing is thrown away ───────────────────────────
+   Theirs, on 25-12-2026: "Estimate is slip, everything is bills — not to be
+   expired or deleted." It came out of a real loss: "that estimate is lost,
+   again we have to redo."
+
+   So Expired is gone from the list. A date on an estimate is what the price
+   was good for, not a shutter that comes down on the record, and a document
+   that reads Expired is one nobody looks for again. Cancelled takes its
+   place, because a job that falls through still has to be said — and a
+   cancelled document is still a document, sitting in its own series under
+   its own number where it can be found and carried forward. */
 export const STATUS_OPTIONS: Record<'offer' | 'invoice', string[]> = {
   /* Draft first, because that is where a document that is still being worked
      on sits — theirs, on 21-11: "add a Save as Draft option". */
-  offer: ['Draft', 'Sent', 'Under Negotiation', 'Won', 'Lost', 'Expired'],
-  invoice: ['Paid', 'Partial', 'Unpaid', 'Overdue'],
+  offer: ['Draft', 'Sent', 'Under Negotiation', 'Won', 'Lost', 'Cancelled'],
+  invoice: ['Paid', 'Partial', 'Unpaid', 'Overdue', 'Cancelled'],
 }

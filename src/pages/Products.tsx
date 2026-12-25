@@ -2,6 +2,7 @@ import { useState, useMemo } from 'react'
 import { Package, Layers, IndianRupee, Tag } from 'lucide-react'
 import { PageHead, Stat, SearchBox, Select, ExportBtn, TableCard, Pager, usePaged, Empty, Modal, Pill } from '@/components/ui'
 import { P, CATEGORIES, stockQty, stockValue, isLow, type Product } from '@/data/catalogue'
+import { allColours } from '@/data/colours'
 import { inr, inr2, csvDownload, cn } from '@/lib/utils'
 import { useCrud } from '@/lib/store'
 import { CrudBar, RowActions, RecordModal, EditedDot, type Field, type Rec } from '@/components/crud'
@@ -13,6 +14,14 @@ const FIELDS: Field[] = [
   { key: 'series',      label: 'Series' },
   { key: 'brand',       label: 'Brand' },
   { key: 'finish',      label: 'Finish' },
+  /* ── The shade is part of the item ────────────────────────────────────
+     Theirs, on 25-12: "colour should be able to get selected in item also."
+     The coating book has carried a shade on every line since 20-11; the
+     catalogue itself did not, so a section picked on a quotation came
+     through with no colour on it at all. The list is the shared one -- a
+     colour added on a coating challan is on this dropdown too. */
+  { key: 'colour',      label: 'Colour', type: 'select',
+    options: allColours().map(c => c.code) },
   { key: 'lengthFt',    label: 'Standard length (ft)', type: 'number' },
   { key: 'kgPerLength', label: 'Kg per length', type: 'number' },
   { key: 'unit',        label: 'Sold by', type: 'select', options: ['kg', 'nos', 'sqft', 'set'] },
@@ -42,7 +51,7 @@ export default function Products() {
   const rows = useMemo(() => list.filter(p =>
     (cat === 'All Categories' || p.category === cat) &&
     (fin === 'All Finishes'  || p.finish === fin) &&
-    (q === '' || `${p.code} ${p.name} ${p.brand} ${p.series}`.toLowerCase().includes(q.toLowerCase())),
+    (q === '' || `${p.code} ${p.name} ${p.brand} ${p.series} ${p.colour ?? ''}`.toLowerCase().includes(q.toLowerCase())),
   ), [list, q, cat, fin])
 
   const paged = usePaged(rows, 12)
@@ -51,8 +60,8 @@ export default function Products() {
   const avgRate = byKg.length ? byKg.reduce((s, p) => s + p.ratePerKg, 0) / byKg.length : 0
 
   const exportCsv = () => csvDownload('vsa-product-catalogue.csv', [
-    ['Code', 'Product', 'Category', 'Series', 'Brand', 'Finish', 'Length (ft)', 'Kg/Length', 'Unit', 'Rate', 'Cost', 'HSN', 'GST %', 'Stock (pcs)'],
-    ...rows.map(p => [p.code, p.name, p.category, p.series, p.brand, p.finish, p.lengthFt || '—', p.kgPerLength, p.unit, p.ratePerKg, p.costPerKg, p.hsn, p.gst, p.stockPcs]),
+    ['Code', 'Product', 'Category', 'Series', 'Brand', 'Finish', 'Colour', 'Length (ft)', 'Kg/Length', 'Unit', 'Rate', 'Cost', 'HSN', 'GST %', 'Stock (pcs)'],
+    ...rows.map(p => [p.code, p.name, p.category, p.series, p.brand, p.finish, p.colour ?? '', p.lengthFt || '—', p.kgPerLength, p.unit, p.ratePerKg, p.costPerKg, p.hsn, p.gst, p.stockPcs]),
   ])
 
   return (
@@ -80,7 +89,7 @@ export default function Products() {
       <TableCard>
         <thead>
           <tr>
-            <th>Code</th><th>Product</th><th>Category</th><th>Brand / Finish</th>
+            <th>Code</th><th>Product</th><th>Category</th><th>Brand / Finish</th><th>Colour</th>
             <th className="num">Std Length</th><th className="num">Rate</th><th className="num">Stock</th><th>HSN</th><th />
           </tr>
         </thead>
@@ -95,6 +104,15 @@ export default function Products() {
               <td className="whitespace-nowrap text-xs">
                 <span style={{ color: 'var(--text-2)' }}>{p.brand}</span>
                 <span style={{ color: 'var(--text-4)' }}> · {p.finish}</span>
+              </td>
+              <td className="whitespace-nowrap text-xs">
+                {p.colour
+                  ? <span className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ background: swatchOf(p.colour), border: '1px solid var(--border-2)' }} />
+                      {p.colour}
+                    </span>
+                  : <span style={{ color: 'var(--text-4)' }}>—</span>}
               </td>
               <td className="num whitespace-nowrap text-xs">{p.lengthFt ? `${p.lengthFt} ft / ${p.kgPerLength} kg` : '—'}</td>
               <td className="num font-semibold tabular-nums whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{inr2(p.ratePerKg)}<span className="text-xs font-normal" style={{ color: 'var(--text-4)' }}>/{p.unit}</span></td>
@@ -130,6 +148,7 @@ export default function Products() {
               <Field k="Brand"          v={sel.brand} />
               <Field k="Series"         v={sel.series} />
               <Field k="Finish"         v={sel.finish} />
+              <Field k="Colour"         v={sel.colour || 'Not set'} />
               <Field k="Standard Length" v={sel.lengthFt ? `${sel.lengthFt} ft` : '—'} />
               <Field k="Weight / Length" v={sel.lengthFt ? `${sel.kgPerLength} kg` : '—'} />
               <Field k="Selling Unit"    v={sel.unit} />
@@ -148,6 +167,10 @@ export default function Products() {
     </div>
   )
 }
+
+/** Roughly what a shade looks like, for the dot beside its name. */
+const swatchOf = (code: string) =>
+  allColours().find(c => c.code === code)?.swatch ?? '#C7D0DA'
 
 function Field({ k, v }: { k: string; v: string }) {
   return (

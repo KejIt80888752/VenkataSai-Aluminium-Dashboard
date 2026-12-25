@@ -26,13 +26,32 @@ export interface DcPrintLine {
   colour?: string
 }
 
-export default function DcDoc({ head, lines, totalKg, totalNos, overall, onClose }: {
+/* ── Acknowledging the load ────────────────────────────────────────────────
+   Theirs, on 25-12: "In purchase DC and purchase invoice, give an option to
+   enter sign and date that I have received authentication — thus confirming
+   that I have received material."
+
+   A blank rule above the words "Received by" is signed in ink on the copy
+   that goes back with the driver and says nothing at all on the copy that
+   stays. So the name and the day it was taken in are typed on the sheet as
+   well, and the sheet prints them. Where nothing has been entered the rule
+   is still blank, which is the paper behaving as it always did.          */
+export interface DcAck {
+  /** who took the material in */
+  by: string
+  /** the day they took it */
+  on: string
+}
+
+export default function DcDoc({ head, lines, totalKg, totalNos, overall, ack, onClose }: {
   head: { label: string; dcNo: string; supplier: string; date: string; poNo: string; vehicleNo: string; sentTo: string }
   lines: DcPrintLine[]
   totalKg: number
   totalNos: number
   /** what somebody wrote over the total, where they did */
   overall: number | null
+  /** who confirmed the material was received, and when */
+  ack?: DcAck
   onClose: () => void
 }) {
   return createPortal(
@@ -129,8 +148,22 @@ export default function DcDoc({ head, lines, totalKg, totalNos, overall, onClose
           </p>
         )}
 
+        {ack?.by?.trim() && (
+          <p className="mt-3 text-[11px] text-slate-700">
+            Material received in full as listed above by <b>{ack.by.trim()}</b>
+            {ack.on ? <> on <b>{fmtDate(ack.on)}</b></> : null}.
+          </p>
+        )}
+
         <div className="mt-6 pt-3 border-t border-slate-300 grid grid-cols-3 gap-4 text-[10px] text-slate-500">
-          <div className="pt-10 border-t border-slate-400 mt-6">Received by</div>
+          <div className="pt-10 border-t border-slate-400 mt-6">
+            Received by
+            {ack?.by?.trim() && (
+              <span className="block text-[10.5px] font-medium text-slate-700">
+                {ack.by.trim()}{ack.on ? ` · ${fmtDate(ack.on)}` : ''}
+              </span>
+            )}
+          </div>
           <div className="pt-10 border-t border-slate-400 mt-6">Checked by</div>
           <div className="pt-10 border-t border-slate-400 mt-6 text-right">For {COMPANY.name}</div>
         </div>

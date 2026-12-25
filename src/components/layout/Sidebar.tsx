@@ -52,7 +52,7 @@ const NAV: ({ group: string } | { to: string; icon: typeof Package; label: strin
   { to: '/stats',            icon: BarChart2,       label: 'Figures at a Glance' },
   { to: '/material-flow',    icon: GitBranch,       label: 'Material Flow'     },
   { to: '/challans',         icon: FileStack,       label: 'Delivery Challans' },
-  { to: '/coating-recon',    icon: Scale,           label: 'Coating Recon'     },
+  { to: '/coating-recon',    icon: Scale,           label: 'Coating Job Work Recon' },
   { to: '/coating-billing',  icon: SprayCan,        label: 'Coating Billing'   },
   { to: '/coater-bill',      icon: FileSearch,      label: "Coater's Bill Recon"},
   { to: '/returns',          icon: Undo2,           label: 'Returns to Mill'   },

@@ -31,6 +31,11 @@ export interface Product {
   rack: string
   godown: 'Main Godown' | 'Yard 2'
   active: boolean
+  /** The shade it is kept in, in the short form the coating sheets use:
+      W/O, IVORY, CB, PGG. Asked for on 25-12 -- "colour should be able to
+      get selected in item also", so a line picked on a quotation or on a
+      coating challan carries the shade the item itself is held in. */
+  colour?: string
 }
 
 export const CATEGORIES = [

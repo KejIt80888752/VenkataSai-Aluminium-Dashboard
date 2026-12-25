@@ -89,7 +89,9 @@ export interface Invoice {
   taxable: number; cgst: number; sgst: number; igst: number; roundOff: number; total: number
   cogs: number
   received: number
-  status: 'Paid' | 'Partial' | 'Unpaid' | 'Overdue'
+  /* Cancelled, never deleted — theirs, on 25-12. A bill that falls through
+     stays in its series under its own number. */
+  status: 'Paid' | 'Partial' | 'Unpaid' | 'Overdue' | 'Cancelled'
   mode: 'NEFT' | 'UPI' | 'Cheque' | 'Cash' | 'Credit'
   /** what prints at the foot of this one, which may differ from the standard */
   terms?: string[]
@@ -230,9 +232,22 @@ export interface Purchase {
   freight: number
   taxable: number; cgst: number; sgst: number; igst: number; total: number
   paid: number
-  status: 'Paid' | 'Partial' | 'Unpaid' | 'Overdue'
+  /* Cancelled, never deleted — theirs, on 25-12. A bill that falls through
+     stays in its series under its own number. */
+  status: 'Paid' | 'Partial' | 'Unpaid' | 'Overdue' | 'Cancelled'
   items: number
   weightKg: number
+  /* ── Who signed for the material ────────────────────────────────────────
+     Theirs, on 25-12: "in purchase DC and purchase invoice, give an option
+     to enter sign and date that I have received authentication — thus
+     confirming that I have received material."
+
+     A supplier's bill arriving is not the same event as his lorry being
+     unloaded, and the gap between the two is where a short delivery hides.
+     Signed here, the register says both: the bill is in, and somebody put
+     their name to the goods against it on a stated day. */
+  receivedBy?: string
+  receivedOn?: string
   /** what was actually on the bill. Theirs, on 20-11: "when you want to raise
       a quotation, want to raise a purchase invoice" — a bill with no material
       on it is a figure nobody can check against a despatch sheet. */
@@ -291,7 +306,7 @@ export interface Quotation {
   /* Draft is theirs, on 21-11: "add a Save as Draft option". A draft is a
      document that has been worked on and not sent, so it is kept out of the
      figures above the list until it goes out. */
-  status: 'Draft' | 'Sent' | 'Under Negotiation' | 'Won' | 'Lost' | 'Expired'
+  status: 'Draft' | 'Sent' | 'Under Negotiation' | 'Won' | 'Lost' | 'Expired' | 'Cancelled'
   owner: string
   /** what prints at the foot of this one, which may differ from the standard */
   terms?: string[]

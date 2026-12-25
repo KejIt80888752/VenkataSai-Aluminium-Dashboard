@@ -52,6 +52,20 @@ export const loose = (s: string) =>
     .replace(/\b(inches|inch|feet|foot|ft)\b/g, '')
     .replace(/[\s\-_/]/g, '')
 
+/* Everything a Tab would normally reach, in the order it would reach it. */
+const FOCUSABLE = 'input, select, textarea, button, [tabindex]:not([tabindex="-1"])'
+
+/** Moves the focus to whatever sits after this box, the way Tab would have. */
+function focusAfter(box: HTMLElement | null) {
+  if (!box) return
+  const all = [...document.querySelectorAll<HTMLElement>(FOCUSABLE)]
+    .filter(el => !el.hasAttribute('disabled') && el.offsetParent !== null)
+  /* The box now holds the settled button in place of the text field. */
+  const mine = box.querySelector<HTMLElement>(FOCUSABLE)
+  const i = mine ? all.indexOf(mine) : -1
+  if (i >= 0) all[i + 1]?.focus()
+}
+
 export function SectionPicker({ options, value, onChange, onCreate, createLabel = 'item', placeholder = 'Type a section name…', className }: {
   options: PickOption[]
   /** the chosen section's code, or '' for none */
@@ -186,7 +200,22 @@ export function SectionPicker({ options, value, onChange, onCreate, createLabel 
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive(a => Math.min(a + 1, hits.length - 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)) }
     else if (e.key === 'Enter') { e.preventDefault(); if (hits[active]) choose(hits[active]) }
-    else if (e.key === 'Tab') { if (open && query.trim() && hits[active]) choose(hits[active]) }
+    /* ── And Tab has to land somewhere ────────────────────────────────
+       Theirs again, on 25-12: "after entering item, when pressed tab it
+       should move to next tab." Taking the highlighted row was only half
+       of it. The moment one is taken this box stops being a text field
+       and becomes the settled button, so the element the browser was
+       about to Tab away *from* no longer exists and the focus fell to
+       the page. Three fields later nothing was typing. The next field is
+       taken hold of here instead, once the row has settled. */
+    else if (e.key === 'Tab' && !e.shiftKey) {
+      if (open && query.trim() && hits[active]) {
+        choose(hits[active])
+        e.preventDefault()
+        const from = boxRef.current
+        setTimeout(() => focusAfter(from), 0)
+      }
+    }
     else if (e.key === 'Escape') { setOpen(false); setQuery('') }
   }
 

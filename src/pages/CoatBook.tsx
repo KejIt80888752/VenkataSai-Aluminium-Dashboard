@@ -1,10 +1,11 @@
 import { useState, useMemo } from 'react'
+import { Link } from 'react-router-dom'
 import {
   Palette, PackageCheck, TriangleAlert, CircleCheck, Scale, Boxes, HelpCircle, Link2, Clock,
   ArrowLeftRight, Warehouse, Plus, Trash2, PencilLine, Undo2, FileText, Truck, Calendar,
   Printer, QrCode, Smartphone,
 } from 'lucide-react'
-import { PageHead, Stat, Select, ExportBtn, TableCard, Empty } from '@/components/ui'
+import { PageHead, Stat, Select, ExportBtn, Empty } from '@/components/ui'
 import {
   WRITTEN, TBC_PARTS, TBC_MULTIPLIER,
   colourOf, sectionOf, isHardware, isRubber, isTbc, weighments,
@@ -29,6 +30,7 @@ import { sectionName } from '@/data/catalogue'
 import Qr from '@/components/Qr'
 import { dcScanUrl } from '@/lib/qr'
 import CoatDcDoc from '@/components/CoatDcDoc'
+import CoatBalanceDoc from '@/components/CoatBalanceDoc'
 
 /* ── The coating book, as the shop asked for it on 20-11-2026 ──────────────
    "Where is the total? Total quantity, total received weight." — at the foot
@@ -54,6 +56,15 @@ const COLOUR_DOT: Record<string, string> = {
 }
 
 const sum = (ls: CoatLine[], f: (l: CoatLine) => number) => +ls.reduce((s, l) => s + f(l), 0).toFixed(2)
+
+/* ── What a row is counted in ──────────────────────────────────────────────
+   Theirs, on 25-12: "mention units nos and kgs. For hardware weight mention
+   NA." Sections are counted in pieces and weighed; rubber is bought by the
+   kilo and the figure in the quantity column already is kilos; hardware is
+   counted and never goes on the scale. A dash in the weight column read as a
+   figure left unfilled, so it says NA.                                     */
+const weighed = (l: CoatLine) => !isHardware(l) && !isRubber(l)
+const unitOf = (l: CoatLine) => (isRubber(l) ? 'KGS' : 'NOS')
 const per = (kg: number | null, nos: number) =>
   kg !== null && nos > 0 ? +(kg / nos).toFixed(3) : null
 
@@ -77,6 +88,16 @@ const TABS: { id: Tab; label: string }[] = [
 /** M1 → PC1 → Shop, and the tab each stop opens. */
 const FLOW_TAB: Tab[] = ['opening', 'loaded', 'received']
 
+/* A place is shown by its full name with the code beside it, except where
+   the code is all there is -- a challan that carries three suppliers at once
+   is written "M1 · S2 · V1" on their own paper and expands to itself. */
+const placeLabel = (code: string) => {
+  const c = (code || '').trim()
+  if (!c) return '—'
+  const full = expandCode(c)
+  return full === c ? c : `${full} (${c})`
+}
+
 const dmy = (iso: string) => {
   const [y, m, d] = iso.split('-')
   return d && m && y ? `${d}-${m}-${y.slice(2)}` : iso
@@ -85,6 +106,7 @@ const dmy = (iso: string) => {
 export default function CoatBook() {
   const [tab, setTab] = useState<Tab>('loaded')
   const [printing, setPrinting] = useState(false)
+  const [printingBal, setPrintingBal] = useState(false)
   const [where, setWhere] = useState('All')
   const [entering, setEntering] = useState(false)
   /* The challan being written, and the form that opens a new one. */
@@ -157,6 +179,21 @@ export default function CoatBook() {
   /* On a challan tab the sheet is that challan's lines; on the opening sheet
      it is their paper, filtered by the place picked above it. */
   const lines = onDcTab ? (activeDc ? book.onDc(activeDc.id) : []) : book.of('opening')
+
+  /* ── Where a returned line can be set down ────────────────────────────
+     Their own return sheet of 21-09 answers this: half of that one challan
+     was left standing at PC1 and half went into the basement godown. One
+     place for the whole challan cannot say that, so the row carries its own
+     and this is the list it picks from — our four locations, the coater it
+     came from, and anything already written on the book. */
+  const dcPlaces = useMemo(() => {
+    const out = LOCATION_CODES.map(l => l.code)
+    const seen = new Set(out)
+    for (const p of [activeDc?.place, activeDc?.party, ...lines.map(l => l.place)]) {
+      if (p && p !== '—' && !seen.has(p)) { out.push(p); seen.add(p) }
+    }
+    return out
+  }, [activeDc, lines])
 
   /* A godown exists once a line stands at it, so naming one opens its first
      line straight away rather than leaving a tab with nothing under it. */
@@ -233,11 +270,28 @@ export default function CoatBook() {
     shared: shown.filter(l => l.kg === null && !isHardware(l) && !isRubber(l)).length,
   }
 
+  /* ── The challan read as a colour-code sheet ──────────────────────────
+     Theirs, on 25-12: "loaded DC should display as colour code sheet and
+     display supplier." A loading challan is read at the coater's gate by
+     shade before it is read by section — so many pieces of ivory, so many
+     of coffee brown — and the man reading it wants to know whose material
+     it is. Both sit above the lines now. */
+  const byColour = useMemo(() => {
+    const m = new Map<string, { nos: number; kg: number; lines: number }>()
+    for (const l of shown) {
+      const c = colourOf(l)
+      const e = m.get(c) ?? { nos: 0, kg: 0, lines: 0 }
+      e.nos += num(l.nos); e.kg = +(e.kg + num(l.kg)).toFixed(2); e.lines += 1
+      m.set(c, e)
+    }
+    return [...m.entries()]
+      .map(([colour, v]) => ({ colour, ...v }))
+      .sort((a, b) => b.nos - a.nos)
+  }, [shown])
+
   /* ── Sent against received ──────────────────────────────────────────── */
   const recon = useMemo(() => reconcile(LOADED, RECEIVED), [LOADED, RECEIVED])
   const rt = useMemo(() => reconTotals(recon, RECEIVED), [recon, RECEIVED])
-  const pending = recon.filter(r => r.pendingNos > 0)
-  const extra = recon.filter(r => r.extraNos > 0)
 
   /* ── The balance list ───────────────────────────────────────────────── */
   const byDc = useMemo(() => balanceByDc(dcs.all, book.lines), [dcs.all, book.lines])
@@ -353,18 +407,20 @@ export default function CoatBook() {
   const exportBalance = () => csvDownload('vsa-coating-balance.csv', [
     ['Coating balance — what is still at the coater', dmy(new Date().toISOString().slice(0, 10))],
     [], ['By coater'],
-    ['Coater', 'Loaded DCs', 'Received DCs', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg', 'Balance nos', 'Weight %'],
+    ['Coater', 'Loaded DCs', 'Received DCs', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg',
+      'Balance nos', 'Balance kg', 'Weight %'],
     ...byParty.map(p => [expandCode(p.party), p.loadedDcs, p.receivedDcs,
-      p.sentNos, p.sentKg, p.backNos, p.backKg, p.pendingNos, p.kgPct ?? '']),
+      p.sentNos, p.sentKg, p.backNos, p.backKg, p.pendingNos, p.pendingKg, p.kgPct ?? '']),
     [], ['By challan'],
-    ['Loaded DC', 'Date', 'Coater', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg', 'Balance nos', 'Received DCs', 'Status'],
+    ['Loaded DC', 'Date', 'Coater', 'Sent nos', 'Sent kg', 'Back nos', 'Back kg',
+      'Balance nos', 'Balance kg', 'Received DCs', 'Status'],
     ...byDc.map(b => [b.dc.no, dmy(b.dc.date), b.dc.party, b.sentNos, b.sentKg, b.backNos, b.backKg,
-      b.pendingNos, b.returns.map(r => r.no).join(' + ') || '—',
+      b.pendingNos, b.pendingKg, b.returns.map(r => r.no).join(' + ') || '—',
       b.closed ? 'Closed' : b.backNos ? 'Part received' : 'Nothing back']),
     [], ['Product by product, still out'],
-    ['Coater', 'Code', 'Product', 'Sent nos', 'Back nos', 'Balance nos', 'Came back as'],
+    ['Coater', 'Code', 'Product', 'Sent nos', 'Back nos', 'Balance nos', 'Balance kg', 'Came back as'],
     ...byParty.flatMap(p => p.pending.map(r =>
-      [p.party, r.code, r.name, r.sentNos, r.recvNos, r.pendingNos, r.colours.join(', ')])),
+      [p.party, r.code, r.name, r.sentNos, r.recvNos, r.pendingNos, r.pendingKg, r.colours.join(', ')])),
   ])
 
   const exportCsv = () => tab === 'balance' ? exportBalance() : csvDownload('vsa-coating-book.csv', [
@@ -492,11 +548,21 @@ export default function CoatBook() {
                 : entering
                 ? 'Pick the product and the shade — the name writes itself the way you write it'
                 : onDcTab && activeDc
-                ? `${expandCode(activeDc.party)} · ${activeDc.kind === 'loaded' ? 'out from' : 'back to'} ${activeDc.place || '—'}`
+                ? `${expandCode(activeDc.party)} · ${activeDc.kind === 'loaded' ? 'material from' : 'back to'} ${placeLabel(activeDc.place)}`
                 : 'Your columns, your order — code, product name, qty, weight'}
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
+            {/* ── The balance list, printed ──────────────────────────
+                Theirs, on 25-12: "balance list pdf required... create an
+                option to print DC of balance list." */}
+            {tab === 'balance' && byParty.length > 0 && (
+              <button className="btn-outline !py-1 !text-[11.5px] mr-1"
+                onClick={() => setPrintingBal(true)}
+                title="Print the balance list, or save it as a PDF">
+                <Printer size={12} /> Print balance list
+              </button>
+            )}
             {TABS.map(t => (
               <button key={t.id}
                 onClick={() => { setTab(t.id); setWhere('All'); setEntering(false); setMaking(false) }}
@@ -706,13 +772,63 @@ export default function CoatBook() {
           </p>
         )}
 
+        {/* ── The colour code sheet, above the lines ───────────────────
+            Theirs, on 25-12. The shade is how a loading challan is counted
+            at the gate; the section is how it is counted afterwards. Whose
+            material it is stands beside it, because a coater holding three
+            parties' goods asks that before he asks anything else. */}
+        {onDcTab && activeDc && byColour.length > 0 && (
+          <div className="rounded-lg p-3 mb-3"
+            style={{ background: 'var(--bg-card2)', border: '1px solid var(--border-2)' }}>
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
+              <p className="text-[11px] font-semibold flex items-center gap-1.5"
+                style={{ color: 'var(--text-1)' }}>
+                <Palette size={12} /> Colour code sheet
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+                {isReceived ? 'Coated by' : 'Material of'}{' '}
+                <b style={{ color: 'var(--text-2)' }}>
+                  {isReceived ? expandCode(activeDc.party) : placeLabel(activeDc.place || activeDc.party)}
+                </b>
+                {' · '}to {isReceived ? placeLabel(activeDc.place) : expandCode(activeDc.party)}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {byColour.map(c => (
+                <div key={c.colour} className="rounded-lg px-3 py-2 min-w-[8.5rem]"
+                  style={{ background: 'var(--bg-card)', border: '1px solid var(--border-2)' }}>
+                  <p className="text-[11px] flex items-center gap-1.5 mb-0.5"
+                    style={{ color: 'var(--text-3)' }}>
+                    <span className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ background: COLOUR_DOT[c.colour] ?? '#C7D0DA', border: '1px solid var(--border-2)' }} />
+                    {c.colour}
+                  </p>
+                  <p className="text-base font-bold tabular-nums" style={{ color: 'var(--text-1)' }}>
+                    {c.nos} <span className="text-[11px] font-normal" style={{ color: 'var(--text-4)' }}>nos</span>
+                  </p>
+                  <p className="text-[10.5px] tabular-nums" style={{ color: 'var(--text-4)' }}>
+                    {c.kg ? `${c.kg} kgs · ` : ''}{c.lines} {c.lines === 1 ? 'line' : 'lines'}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {tab !== 'balance' && (
         <div className="overflow-auto -mx-1 px-1" style={{ maxHeight: '30rem' }}>
           <table className="w-full">
             <thead>
+              {/* ── Units named on the row, not only in the heading ────────
+                  Theirs, on 25-12: "mention units nos and kgs. For hardware
+                  weight mention NA." Hardware and rubber are counted, never
+                  weighed, so a dash in the weight column read as a figure
+                  somebody had forgotten to fill in. It says NA now, and the
+                  unit each row is counted in stands beside it. */}
               <tr><th>Code</th><th>Product Name</th>
                 {entering && <th>Shade</th>}
-                <th className="num">Qty (nos)</th>
+                {isReceived && <th>Location</th>}
+                <th className="num">Qty</th><th>Unit</th>
                 <th className="num">Weight (kgs)</th><th className="num">Kg / Piece</th>
                 {entering ? <th>Internal</th> : <th>Colour</th>}
                 {entering && <th />}</tr>
@@ -760,6 +876,31 @@ export default function CoatBook() {
                       </td>
                     )}
 
+                    {/* ── Where it came back to ──────────────────────────
+                        Theirs, on 25-12: "Received DC location is not there,
+                        i.e. shop, godown etc." The challan carries one, but
+                        their own return sheet of 21-09 does not: half of it
+                        was set down at PC1 and half in the basement godown
+                        on the one challan. So the place is on the row, and
+                        opens with the challan's own. */}
+                    {isReceived && (
+                      <td>
+                        {entering ? (
+                          <select className="input !w-32 !py-1 !text-xs"
+                            value={l.place}
+                            onChange={e => book.update(l.id,
+                              { place: e.target.value, at: e.target.value })}>
+                            {!dcPlaces.includes(l.place) && <option value={l.place}>{l.place || '—'}</option>}
+                            {dcPlaces.map(p => <option key={p} value={p}>{p}</option>)}
+                          </select>
+                        ) : (
+                          <span className="text-xs whitespace-nowrap" style={{ color: 'var(--text-2)' }}>
+                            {l.place || '—'}
+                          </span>
+                        )}
+                      </td>
+                    )}
+
                     <td className="num">
                       {entering ? (
                         <NumBox className="input !w-20 !py-1 text-right tabular-nums !text-xs" value={l.nos}
@@ -769,18 +910,24 @@ export default function CoatBook() {
                       )}
                     </td>
 
+                    <td className="text-[11px] uppercase tracking-wide whitespace-nowrap"
+                      style={{ color: 'var(--text-4)' }}>{unitOf(l)}</td>
+
                     <td className="num">
-                      {entering ? (
+                      {entering && !weighed(l) ? (
+                        <span className="text-[11px]" style={{ color: 'var(--text-4)' }}
+                          title="Hardware and rubber are counted, never weighed">NA</span>
+                      ) : entering ? (
                         <KgBox className="input !w-24 !py-1 text-right tabular-nums !text-xs"
                           value={l.kg} placeholder="weighed above"
                           title="Leave it blank where this row went on the scale with the one above it"
                           onChange={kg => book.update(l.id, { kg })} />
                       ) : (
                         <span className="tabular-nums text-xs"
-                          style={{ color: l.kg === null && !isHardware(l) && !isRubber(l) ? 'var(--text-4)' : undefined }}
-                          title={l.kg === null && !isHardware(l) && !isRubber(l)
+                          style={{ color: l.kg === null ? 'var(--text-4)' : undefined }}
+                          title={l.kg === null && weighed(l)
                             ? 'Weighed together with the row above it' : undefined}>
-                          {l.kg !== null ? l.kg : isHardware(l) ? '—' : isRubber(l) ? l.unit : 'weighed above'}
+                          {l.kg !== null ? `${l.kg} kgs` : weighed(l) ? 'weighed above' : 'NA'}
                         </span>
                       )}
                     </td>
@@ -814,7 +961,7 @@ export default function CoatBook() {
                 )
               })}
               {shown.length === 0 && (
-                <tr><td colSpan={entering ? 8 : 6}>
+                <tr><td colSpan={(entering ? 9 : 7) + (isReceived ? 1 : 0)}>
                   <Empty msg={onDcTab
                     ? activeDc ? `Nothing on DC ${activeDc.no} yet` : 'No challan written yet'
                     : where === 'All' ? 'Nothing on this sheet' : `Nothing at ${where} yet`} />
@@ -824,13 +971,17 @@ export default function CoatBook() {
             {shown.length > 0 && (
               <tfoot>
                 <tr style={{ borderTop: '2px solid var(--border-2)' }}>
-                  <td colSpan={entering ? 3 : 2} className="text-xs font-semibold" style={{ color: 'var(--text-1)' }}>
+                  <td colSpan={(entering ? 3 : 2) + (isReceived ? 1 : 0)}
+                    className="text-xs font-semibold" style={{ color: 'var(--text-1)' }}>
                     Total — {onDcTab
                       ? `DC ${activeDc?.no ?? ''}`
                       : where === 'All' ? 'all places' : where}
                   </td>
                   <td className="num tabular-nums font-bold" style={{ color: 'var(--brand)' }}>{totals.nos}</td>
-                  <td className="num tabular-nums font-bold" style={{ color: 'var(--brand)' }}>{totals.kg}</td>
+                  <td className="text-[11px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>nos</td>
+                  <td className="num tabular-nums font-bold" style={{ color: 'var(--brand)' }}>
+                    {totals.kg} <span className="text-[11px] font-normal" style={{ color: 'var(--text-4)' }}>kgs</span>
+                  </td>
                   <td colSpan={entering ? 3 : 2} />
                 </tr>
               </tfoot>
@@ -896,7 +1047,7 @@ export default function CoatBook() {
                   {[
                     { k: 'Loaded out', v: `${p.sentNos} nos`, s: kgFmt(p.sentKg) },
                     { k: 'Received back', v: `${p.backNos} nos`, s: kgFmt(p.backKg) },
-                    { k: 'Balance', v: `${p.pendingNos} nos`, s: p.extraNos ? `${p.extraNos} nos came back extra` : 'pieces still at the coater' },
+                    { k: 'Balance', v: `${p.pendingNos} nos`, s: `${kgFmt(p.pendingKg)} uncoated, as despatched` },
                     { k: 'Weight back', v: pct(p.kgPct), s: `${(p.backKg - p.sentKg).toFixed(2)} kg difference`, tone: p.kgPct },
                   ].map(x => (
                     <div key={x.k}>
@@ -912,7 +1063,8 @@ export default function CoatBook() {
                   <table className="w-full">
                     <thead>
                       <tr><th>Code</th><th>Product</th><th className="num">Out</th><th className="num">Back</th>
-                        <th className="num">Balance</th><th>Came back as</th></tr>
+                        <th className="num">Balance</th><th className="num">Balance kgs</th>
+                        <th>Came back as</th></tr>
                     </thead>
                     <tbody>
                       {p.pending.map(r => (
@@ -923,6 +1075,10 @@ export default function CoatBook() {
                           <td className="num tabular-nums text-xs">{r.recvNos || '—'}</td>
                           <td className="num tabular-nums text-xs font-semibold" style={{ color: 'var(--red)' }}>
                             {r.pendingNos}
+                          </td>
+                          <td className="num tabular-nums text-xs" style={{ color: 'var(--text-2)' }}
+                            title="What those pieces weighed going out, uncoated">
+                            {r.pendingKg ? r.pendingKg.toFixed(2) : '—'}
                           </td>
                           <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>{r.colours.join(', ') || '—'}</td>
                         </tr>
@@ -955,9 +1111,10 @@ export default function CoatBook() {
                   <table className="w-full">
                     <thead>
                       <tr><th>Loaded DC</th><th>Date</th><th>Coater</th>
-                        <th className="num">Out nos</th><th className="num">Out kg</th>
-                        <th className="num">Back nos</th><th className="num">Back kg</th>
-                        <th className="num">Balance</th><th>Received on</th></tr>
+                        <th className="num">Out nos</th><th className="num">Out kgs</th>
+                        <th className="num">Back nos</th><th className="num">Back kgs</th>
+                        <th className="num">Balance nos</th><th className="num">Balance kgs</th>
+                        <th>Received on</th></tr>
                     </thead>
                     <tbody>
                       {byDc.map(b => (
@@ -979,6 +1136,9 @@ export default function CoatBook() {
                           <td className="num tabular-nums text-xs font-semibold"
                             style={{ color: b.pendingNos ? 'var(--red)' : 'var(--green)' }}>
                             {b.sentNos === 0 ? '—' : b.pendingNos || 'closed'}
+                          </td>
+                          <td className="num tabular-nums text-xs" style={{ color: 'var(--text-2)' }}>
+                            {b.pendingKg ? b.pendingKg.toFixed(2) : '—'}
                           </td>
                           <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>
                             {b.returns.length
@@ -1042,115 +1202,35 @@ export default function CoatBook() {
         </div>
       )}
 
-      {/* ── What has not come back ────────────────────────────────────── */}
-      <div className="card mb-5"
-        style={{ borderColor: pending.length ? 'var(--red)' : 'var(--green)' }}>
-        <p className="section-title text-base mb-1 flex items-center gap-2">
-          {pending.length
-            ? <Clock size={15} style={{ color: 'var(--red)' }} />
-            : <CircleCheck size={15} style={{ color: 'var(--green)' }} />}
-          {pending.length
-            ? `${rt.pendingNos} Pieces Still at the Coater`
-            : 'Everything Sent Has Come Back'}
-        </p>
-        <p className="section-sub mb-4 max-w-4xl">
-          What went out on 16 and 17-09 against what came back on 21-09, matched on the product rather than
-          the printed name — a section leaves as W/O and returns as Ivory, so the names never agree.
-        </p>
-
-        {pending.length > 0 && (
-          <div className="space-y-2 mb-4">
-            {pending.map(r => (
-              <div key={r.key} className="flex flex-wrap items-center justify-between gap-3 rounded-lg p-3"
-                style={{ background: 'var(--bg-card2)', border: '1px solid var(--border-2)' }}>
-                <div className="min-w-0">
-                  <p className="text-sm" style={{ color: 'var(--text-1)' }}>
-                    <span className="font-mono text-xs mr-2" style={{ color: 'var(--text-4)' }}>{r.code}</span>
-                    <b>{r.name}</b>
-                  </p>
-                  <p className="text-[11.5px] mt-0.5" style={{ color: 'var(--text-4)' }}>
-                    {r.sentNos} nos sent, {r.recvNos} back
-                    {r.colours.length > 0 && ` · came back ${r.colours.join(', ')}`}
-                  </p>
-                </div>
-                <span className="badge-red shrink-0">{r.pendingNos} nos pending</span>
-              </div>
-            ))}
+      {/* ── Moved to the reconciliation dashboard ─────────────────────
+          Theirs, on 25-12: "Sent and Received, Product by Product — and move
+          to Coating Recon." It was sitting at the foot of this page, which is
+          the wrong place for it: this page is for writing a challan, that one
+          is for arguing one. Both read the same book, so nothing was
+          duplicated by moving it — the figure has one home. */}
+      <Link to="/coating-recon" className="card mb-5 block transition-colors hover:border-brand">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="section-title text-base mb-1 flex items-center gap-2">
+              <PackageCheck size={15} className="text-brand" />
+              Sent and Received, Product by Product
+            </p>
+            <p className="section-sub max-w-3xl">
+              Moved to the Aluminium Coating Job Work Reconciliation Dashboard, where it belongs — with the
+              weight percentage, the balance product by product, and TBC counted as its three sections.
+            </p>
           </div>
-        )}
-
-        {extra.length > 0 && (
-          <p className="text-[11.5px] mb-4" style={{ color: 'var(--text-4)' }}>
-            {extra.map(r => `${r.extraNos} nos of ${r.name}`).join(', ')} came back without going out on this
-            load — older stock returning with it. {rt.tbcLines > 0 && `TBC is ${TBC_MULTIPLIER} sections clubbed, so its ${rt.tbcLines} lines are ${rt.tbcLines * TBC_MULTIPLIER} pieces on the floor.`}
-          </p>
-        )}
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3"
-          style={{ borderTop: '1px solid var(--border-2)' }}>
-          {[
-            { k: 'Sent out', v: `${rt.sentNos} nos`, s: kgFmt(rt.sentKg) },
-            { k: 'Came back', v: `${rt.recvNos} nos`, s: kgFmt(rt.recvKg) },
-            { k: 'Pieces', v: pct(rt.nosPct), s: `${rt.recvNos - rt.sentNos} nos difference`, tone: rt.nosPct },
-            { k: 'Weight', v: pct(rt.kgPct), s: `${(rt.recvKg - rt.sentKg).toFixed(2)} kg difference`, tone: rt.kgPct },
-          ].map(x => (
-            <div key={x.k}>
-              <p className="text-[10px] uppercase tracking-wide" style={{ color: 'var(--text-4)' }}>{x.k}</p>
-              <p className="text-base font-bold tabular-nums"
-                style={{ color: x.tone !== undefined ? pctTone(x.tone) : 'var(--text-1)' }}>{x.v}</p>
-              <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>{x.s}</p>
-            </div>
-          ))}
+          <div className="text-right shrink-0">
+            <p className="text-lg font-bold tabular-nums"
+              style={{ color: rt.pendingNos ? 'var(--red)' : 'var(--green)' }}>
+              {rt.pendingNos ? `${rt.pendingNos} nos out` : 'All back'}
+            </p>
+            <p className="text-[11px]" style={{ color: 'var(--text-4)' }}>
+              Weight back {pct(rt.kgPct)} · open the dashboard
+            </p>
+          </div>
         </div>
-        <p className="text-[11px] mt-3" style={{ color: 'var(--text-4)' }}>
-          Weight comes back heavier than it went — {pct(rt.kgPct)} across the load — which is the powder
-          sitting on it. A section far outside that is worth a question.
-        </p>
-      </div>
-
-      {/* ── Product by product ────────────────────────────────────────── */}
-      <div className="card mb-5">
-        <p className="section-title text-base mb-1 flex items-center gap-2">
-          <PackageCheck size={15} className="text-brand" /> Sent and Received, Product by Product
-        </p>
-        <p className="section-sub mb-4 max-w-4xl">
-          A row marked <b>shared</b> has part of its weight apportioned out of a weighment covering more than
-          one line, split by piece count. That is the only split the paper supports, so read the percentage
-          beside it as indicative.
-        </p>
-        <TableCard maxH="26rem">
-          <thead>
-            <tr><th>Code</th><th>Product</th><th className="num">Sent nos</th><th className="num">Sent kg</th>
-              <th className="num">Back nos</th><th className="num">Back kg</th>
-              <th className="num">Pending</th><th className="num">Weight</th><th>Came back as</th></tr>
-          </thead>
-          <tbody>
-            {recon.map(r => (
-              <tr key={r.key}>
-                <td className="font-mono text-xs whitespace-nowrap" style={{ color: 'var(--text-1)' }}>{r.code}</td>
-                <td className="text-xs max-w-[13rem] truncate" title={r.name}>
-                  {r.name}
-                  {r.sharedWeighment && (
-                    <span className="badge-gray ml-1.5 !text-[9px] !px-1 !py-0">shared</span>
-                  )}
-                </td>
-                <td className="num tabular-nums text-xs">{r.sentNos || '—'}</td>
-                <td className="num tabular-nums text-xs">{r.sentKg || '—'}</td>
-                <td className="num tabular-nums text-xs">{r.recvNos || '—'}</td>
-                <td className="num tabular-nums text-xs">{r.recvKg || '—'}</td>
-                <td className="num tabular-nums text-xs font-semibold"
-                  style={{ color: r.pendingNos ? 'var(--red)' : 'var(--text-4)' }}>
-                  {r.pendingNos || (r.extraNos ? `+${r.extraNos}` : '—')}
-                </td>
-                <td className="num tabular-nums text-xs font-semibold" style={{ color: pctTone(r.kgPct) }}>
-                  {pct(r.kgPct)}
-                </td>
-                <td className="text-[11px]" style={{ color: 'var(--text-4)' }}>{r.colours.join(', ') || '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </TableCard>
-      </div>
+      </Link>
 
       {/* ── One section, several colours ──────────────────────────────── */}
       <div className="card mb-5">
@@ -1275,6 +1355,10 @@ export default function CoatBook() {
         <CoatDcDoc dc={activeDc} lines={lines}
           bal={byDc.find(b => b.dc.id === (activeDc.kind === 'loaded' ? activeDc.id : activeDc.against))}
           onClose={() => setPrinting(false)} />
+      )}
+
+      {printingBal && (
+        <CoatBalanceDoc byParty={byParty} byDc={byDc} onClose={() => setPrintingBal(false)} />
       )}
     </div>
   )

@@ -4,7 +4,9 @@ import { Modal, Select } from '@/components/ui'
 import { SectionPicker } from '@/components/SectionPicker'
 import { PICK_PRODUCTS, productById, DOC_ALU, DOC_COAT } from '@/data/productmaster'
 import { useExtraProducts, addExtraProduct } from '@/lib/extraproducts'
-import { CLIENTS, SUPPLIERS } from '@/data/parties'
+import { CLIENTS, SUPPLIERS, type Client, type Supplier } from '@/data/parties'
+import { placeOfSupply } from '@/lib/gstin'
+import { useCrud } from '@/lib/store'
 import { PARTY_CODES } from '@/data/partycodes'
 import { inr2, fmtDate } from '@/lib/utils'
 import { today, validTill, DEFAULT_VALID_DAYS, revisionNumber } from '@/lib/docnos'
@@ -602,6 +604,13 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
   const [clientName, setClientName] = useState('')
   const [subject, setSubject] = useState('')
   const [interState, setInterState] = useState(false)
+  /* ── Who last decided the place of supply ─────────────────────────────
+     Theirs, on 25-12: "Tax Invoice — based on GSTIN it should select IGST
+     or CGST+SGST." It follows the customer's GSTIN now, and the moment
+     somebody sets it by hand it stops following, because a hand on the
+     field beats a rule every time. Picking a different customer hands it
+     back to the GSTIN. */
+  const [posByHand, setPosByHand] = useState(false)
   const [newParty, setNewParty] = useState(false)
   /* The metal priced once at the top. On for an offer, where the shop quotes
      this way; off for a purchase bill, which copies a supplier's own lines. */
@@ -776,6 +785,7 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
     setClientName(initial?.clientName ?? '')
     setSubject(initial?.subject ?? '')
     setInterState(initial?.interState ?? false)
+    setPosByHand(!!initial)
     setNewParty(false)
     setAluOn(initial?.aluminium?.on ?? kind !== 'Purchase Bill')
     setAluRate(initial?.aluminium?.rate ?? 0)
@@ -857,14 +867,44 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
       : [blankLine(opens)])
   }, [open, initial, kind, owner])
 
+  /* ── The masters as they actually stand ───────────────────────────────
+     Read off the registers, not off the seed arrays behind them. A customer
+     added on the Customers screen lives in that screen's store; the seed is
+     empty now that the demo data has gone, so reading the seed meant a
+     customer entered an hour ago could not be picked here and — worse — had
+     no GSTIN for the place of supply to read. */
+  const clientRows = useCrud<Client>('clients', CLIENTS, c => c.id)
+  const supplierRows = useCrud<Supplier>('suppliers', SUPPLIERS, x => x.id)
+
   /* Everyone already dealt with: the master, the party codes on their own
      sheets, and every name used on a document so far. */
   const known = useMemo(() => [...new Set([
     ...parties,
     ...(isPurchase
-      ? [...SUPPLIERS.map(x => x.name), ...PARTY_CODES.map(x => `${x.code} — ${x.name}`)]
-      : CLIENTS.map(c => c.name)),
-  ].filter(Boolean))].sort(), [parties, isPurchase])
+      ? [...supplierRows.rows.map(x => x.name), ...PARTY_CODES.map(x => `${x.code} — ${x.name}`)]
+      : clientRows.rows.map(c => c.name)),
+  ].filter(Boolean))].sort(), [parties, isPurchase, clientRows.rows, supplierRows.rows])
+
+  /* ── The place of supply, read off the customer's GSTIN ───────────────
+     Theirs, on 25-12. The first two digits of a GSTIN are the state it is
+     registered in: 29 is ours, anything else crosses the line and the whole
+     tax is IGST. Nothing is guessed where there is no GSTIN — an
+     unregistered buyer at the counter is not an out-of-state one — so the
+     field is left where it stands and the note under it says so. */
+  const partyGstin = useMemo(() => {
+    const n = clientName.trim().toLowerCase()
+    if (!n) return ''
+    const list: { name: string; gstin?: string }[] =
+      isPurchase ? supplierRows.rows : clientRows.rows
+    return list.find(x => x.name.trim().toLowerCase() === n)?.gstin ?? ''
+  }, [clientName, isPurchase, clientRows.rows, supplierRows.rows])
+
+  const pos = useMemo(() => placeOfSupply(partyGstin), [partyGstin])
+
+  useEffect(() => {
+    if (posByHand || !pos.decided) return
+    setInterState(pos.interState)
+  }, [pos.decided, pos.interState, posByHand])
 
   const alu: AluminiumBlock = { on: aluOn && !isPurchase, rate: aluRate, gst: aluGst }
   /** True only where this line's charge is rolled into the one coating
@@ -1395,8 +1435,8 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
               <SectionPicker
                 options={known.map(n => ({ id: n, code: '', name: n }))}
                 value={clientName}
-                onChange={v => setClientName(v)}
-                onCreate={typed => { setNewParty(true); setClientName(typed) }}
+                onChange={v => { setClientName(v); setPosByHand(false) }}
+                onCreate={typed => { setNewParty(true); setClientName(typed); setPosByHand(false) }}
                 createLabel={isPurchase ? 'supplier' : 'customer'}
                 placeholder={isPurchase ? 'Type a supplier name…' : 'Type a customer name…'} />
             ) : (
@@ -1422,8 +1462,23 @@ export default function DocBuilder({ open, onClose, onSave, kind, docNo, initial
               onChange={e => setPreparedBy(e.target.value)} /></div>
           <div><label className="label">Place of supply</label>
             <Select value={interState ? 'Outside Karnataka — IGST' : 'Karnataka — CGST + SGST'}
-              onChange={v => setInterState(v.startsWith('Outside'))}
-              options={['Karnataka — CGST + SGST', 'Outside Karnataka — IGST']} className="!w-full" /></div>
+              onChange={v => { setInterState(v.startsWith('Outside')); setPosByHand(true) }}
+              options={['Karnataka — CGST + SGST', 'Outside Karnataka — IGST']} className="!w-full" />
+            <p className="text-[10.5px] mt-1 leading-snug" style={{ color: 'var(--text-4)' }}>
+              {posByHand && pos.decided && pos.interState !== interState
+                ? `Set by hand. The GSTIN says ${pos.interState ? 'IGST' : 'CGST + SGST'} — ${pos.why}`
+                : pos.decided
+                  ? pos.why
+                  : clientName.trim()
+                    ? pos.why
+                    : 'Pick the customer and this follows their GSTIN.'}
+            </p>
+            {partyGstin && (
+              <p className="text-[10.5px] font-mono mt-0.5" style={{ color: 'var(--text-4)' }}>
+                {partyGstin}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* ── The metal is a line, not a panel ────────────────────────────

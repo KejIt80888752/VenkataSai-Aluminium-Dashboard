@@ -23,7 +23,7 @@ export const TITLES: Record<string, string> = {
   '/settings':       'Settings',
   '/material-flow':   'Material Flow',
   '/challans':        'Delivery Challans',
-  '/coating-recon':   'Coating Reconciliation',
+  '/coating-recon':   'Aluminium Coating Job Work Reconciliation Dashboard',
   '/coating-billing': 'Powder Coating Billing',
   '/locations':       'Location Stock',
   '/item-master':     'Item Master',

@@ -2,7 +2,7 @@ import { useState, useMemo } from 'react'
 import { KgBox } from '@/components/NumBox'
 import {
   Scale, Boxes, Plus, Trash2, Ruler, Send, FileSpreadsheet, Printer,
-  FileInput, ChevronRight, ChevronLeft,
+  FileInput, ChevronRight, ChevronLeft, CircleCheck,
 } from 'lucide-react'
 import { PageHead, Stat, Select, SearchBox, ExportBtn, TableCard, Empty } from '@/components/ui'
 import DcDoc, { type DcPrintLine } from '@/components/DcDoc'
@@ -118,6 +118,17 @@ interface Sheet {
   overall: string
   /** the figure at the foot of the paper, kept for reference, never printed */
   paperKg: number | null
+  /* ── Who signed for the load ────────────────────────────────────────────
+     Theirs, on 25-12: "in purchase DC and purchase invoice, give an option
+     to enter sign and date that I have received authentication — thus
+     confirming that I have received material."
+
+     A blank rule over the words "Received by" is signed on the copy that
+     leaves with the driver and says nothing on the copy that stays. The
+     name and the day are typed here as well, and the printed sheet carries
+     both. Left empty, the rule prints blank, as it always has. */
+  receivedBy: string
+  receivedOn: string
   rows: Row[]
 }
 
@@ -157,7 +168,7 @@ const loadedSheets = (): Sheet[] => BLOCKS.map((b, i) => {
     dcNo: '',
     supplier: b.supplier,
     date: '2026-09-17', poNo: '—', vehicleNo: '—', ccNo: '',
-    sentTo: 'PC1', overall: '', paperKg: null,
+    sentTo: 'PC1', overall: '', paperKg: null, receivedBy: '', receivedOn: '',
     rows: lines.map((l, j) => {
       const productId = masterIdOf(l) ?? ''
       const lengthFt = productById(productId)?.lengthFt ?? 0
@@ -201,6 +212,7 @@ const febSheet = (): Sheet => ({
      were plain that the print takes the calculated total unless somebody
      deliberately writes over it. */
   sentTo: 'GODOWN 1', overall: '', paperKg: SAMPLE_DC.writtenTotalKg,
+  receivedBy: '', receivedOn: '',
   rows: SAMPLE_DC.lines.map(l => ({
     slNo: l.slNo,
     productId: '',
@@ -277,6 +289,7 @@ export default function PurchaseDC() {
       note: 'Started here, nothing on it yet',
       dcNo: '', supplier: '', date: today(), poNo: '—', vehicleNo: '—', ccNo: '',
       sentTo: 'GODOWN 1', overall: '', paperKg: null,
+      receivedBy: '', receivedOn: '',
       rows: [],
     }
     setSheets(ss => [fresh, ...ss])
@@ -551,6 +564,7 @@ export default function PurchaseDC() {
           }}
           lines={printLines()} totalKg={totalKg} totalNos={totalNos}
           overall={overallTyped ? printKg : null}
+          ack={{ by: sheet.receivedBy ?? '', on: sheet.receivedOn ?? '' }}
           onClose={() => setPrinting(false)} />
       )}
 
@@ -602,7 +616,30 @@ export default function PurchaseDC() {
           <div><label className="label">Vehicle No</label>
             <input className="input w-full" value={sheet.vehicleNo}
               onChange={e => edit({ vehicleNo: e.target.value })} /></div>
+          {/* ── Signing for the material ──────────────────────────────
+              Theirs, on 25-12. Typed once here and printed on the sheet,
+              so the copy that stays says who took it in and when. */}
+          <div><label className="label">Material received by</label>
+            <input className="input w-full" value={sheet.receivedBy ?? ''}
+              placeholder="who took it in"
+              onChange={e => edit({ receivedBy: e.target.value })} /></div>
+          <div><label className="label">Received on</label>
+            <div className="flex gap-1.5">
+              <input type="date" className="input w-full" value={sheet.receivedOn ?? ''}
+                onChange={e => edit({ receivedOn: e.target.value })} />
+              {!sheet.receivedOn && (
+                <button className="btn-ghost !px-2 shrink-0" title="Today"
+                  onClick={() => edit({ receivedOn: today() })}>Today</button>
+              )}
+            </div></div>
         </div>
+        {sheet.receivedBy?.trim() && (
+          <p className="text-[11px] mb-3 flex items-start gap-1.5" style={{ color: 'var(--green)' }}>
+            <CircleCheck size={12} className="mt-0.5 shrink-0" />
+            {sheet.receivedBy.trim()} has confirmed this material was received
+            {sheet.receivedOn ? ` on ${fmtDate(sheet.receivedOn)}` : ''}. It prints on the sheet.
+          </p>
+        )}
 
         <div className="overflow-auto -mx-1 px-1" style={{ maxHeight: '36rem' }}>
           <table className="w-full">
